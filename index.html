@@ -592,10 +592,32 @@ class AntiCheat {
     this.trustedReporters   = new Set();
     this.cleanPlayers       = new Set();
     this.flagged            = new Set();
+    this.flaggedAt          = new Map();
     this.reports            = new Map();
+    this.FLAG_TTL_MS        = 30000; // un joueur signalé n'est plus ignoré à vie
   }
 
   setMyId(id) { this.MY_ID = id; }
+
+  // Nouvelle vie d'un joueur : on repart de zéro (respawn ailleurs ≠ triche)
+  resetPlayer(id) {
+    this.suspicion.delete(id);
+    this.reports.delete(id);
+  }
+
+  expireFlags(now) {
+    let changed = false;
+    for (const [id, t] of this.flaggedAt) {
+      if (now - t > this.FLAG_TTL_MS) {
+        this.flagged.delete(id);
+        this.flaggedAt.delete(id);
+        this.suspicion.delete(id);
+        this.reports.delete(id);
+        changed = true;
+      }
+    }
+    return changed;
+  }
 
   validateState(id, statePacket, now) {
     if (id === this.MY_ID) return true;
@@ -604,34 +626,43 @@ class AntiCheat {
     const trail = statePacket.p;
     if (!Array.isArray(trail) || trail.length < 2) return true;
 
-    if (trail.length > 500) {
+    const total = Number(statePacket.n) || trail.length; // longueur réelle (trail envoyée échantillonnée)
+    if (total > 500) {
       this._localFlag(id, 'trail-length');
       return false;
     }
 
     const head  = trail[0];
+    // On mesure le temps avec l'horloge de l'ÉMETTEUR (q) : insensible à la gigue réseau
+    // (paquets arrivant en rafale), qui provoquait de faux positifs.
+    const sentAt = Number(statePacket.q) || now;
     const score = Number(statePacket.s) || 0;
     const prev  = this.suspicion.get(id);
 
     const tp = Number(statePacket.tp) || 0;
+    const lf = Number(statePacket.lf) || 0;
     if (!prev) {
       this.suspicion.set(id, {
-        lastHead: head, lastTime: now, lastScore: score,
-        hits: 0, cleanStreak: 0, lastReport: 0, lastTp: tp,
+        lastHead: head, lastTime: sentAt, lastScore: score,
+        hits: 0, cleanStreak: 0, lastReport: 0, lastTp: tp, lastLf: lf,
       });
       return true;
     }
 
-    // Téléportation légitime (retour dans la zone) : on ne compare pas la vitesse
-    if (tp !== prev.lastTp) {
-      prev.lastTp = tp;
-      prev.lastHead = head; prev.lastTime = now; prev.lastScore = score;
+    // Téléportation légitime ou nouvelle partie (respawn ailleurs) : pas de comparaison
+    if (tp !== prev.lastTp || lf !== prev.lastLf) {
+      prev.lastTp = tp; prev.lastLf = lf;
+      prev.lastHead = head; prev.lastTime = sentAt; prev.lastScore = score;
+      prev.hits = 0;
       return true;
     }
 
-    const dt = now - prev.lastTime;
+    const dt = sentAt - prev.lastTime;
     if (dt < 40 || dt > 2000) {
-      prev.lastHead = head; prev.lastTime = now; prev.lastScore = score;
+      // dt < 40 : on garde l'ancienne référence pour ne pas fausser la mesure suivante
+      if (dt > 2000 || dt < 0) {
+        prev.lastHead = head; prev.lastTime = sentAt; prev.lastScore = score;
+      }
       return true;
     }
 
@@ -647,7 +678,7 @@ class AntiCheat {
       if (rate > this.MAX_SCORE_RATE) suspicious = true;
     }
 
-    prev.lastHead = head; prev.lastTime = now; prev.lastScore = score;
+    prev.lastHead = head; prev.lastTime = sentAt; prev.lastScore = score;
 
     if (suspicious) {
       prev.hits++;
@@ -675,6 +706,7 @@ class AntiCheat {
   _localFlag(id, reason) {
     if (this.flagged.has(id)) return;
     this.flagged.add(id);
+    this.flaggedAt.set(id, Date.now());
     this.trustedReporters.delete(id);
     this.cleanPlayers.delete(id);
     console.warn(`[AntiCheat] Flag local : ${id} (${reason})`);
@@ -705,6 +737,7 @@ class AntiCheat {
 
     if (map.size >= this.REPORT_THRESHOLD) {
       this.flagged.add(target);
+      this.flaggedAt.set(target, Date.now());
       this.trustedReporters.delete(target);
       this.cleanPlayers.delete(target);
       console.warn(`[AntiCheat] Flag consensus : ${target} (${map.size} rapporteurs distincts)`);
@@ -812,25 +845,38 @@ cl.onGmsg = (val) => {
   switch (msg.t) {
     case 'state': {
       if (!msg.id || msg.id === state.myId) return;
+      if (!Array.isArray(msg.p) || msg.p.length < 2) return;
+
+      // Anti-désordre / anti-fantôme : on ignore tout paquet plus ancien que le dernier vu
+      // (ou antérieur à la mort du joueur : un 'state' en retard ne ressuscite plus personne).
+      const q = Number(msg.q) || 0;
+      const lastQ = state.lastSeq.get(msg.id) || 0;
+      if (q && q <= lastQ) return;
+
       const ok = antiCheat.validateState(msg.id, msg, Date.now());
       if (!ok) return;
+      if (q) state.lastSeq.set(msg.id, q);
 
       let remote = state.remotes.get(msg.id);
-      const net = msg.p.map(p => ({ x: p[0], y: p[1] }));
+      const net = decodeTrail(msg.p, Number(msg.k) || 1, Number(msg.n) || msg.p.length);
+      const lf = Number(msg.lf) || 0;
       if (!remote) {
-        remote = new Snake(0, 0, msg.c, msg.n, false);
+        remote = new Snake(0, 0, msg.c, msg.nm, false);
         remote.trail = net.map(p => ({ x: p.x, y: p.y })); // affichage (lissé)
+        remote.angle = Math.atan2(net[0].y - net[1].y, net[0].x - net[1].x);
         state.remotes.set(msg.id, remote);
       }
       // Dernier snapshot réseau = cible vers laquelle on interpole
       const tpv = Number(msg.tp) || 0;
       if (remote.tp !== undefined && remote.tp !== tpv) remote.snap = true; // téléportation : pas d'interpolation
+      if (remote.lf !== undefined && remote.lf !== lf) remote.snap = true;  // nouvelle partie
       remote.tp = tpv;
+      remote.lf = lf;
       remote.net = net;
       remote.netTime = performance.now();
       remote.segmentCount = net.length;
       remote.color = msg.c;
-      remote.name  = msg.n;
+      remote.name  = String(msg.nm || 'Joueur').slice(0, 16);
       remote.score = msg.s || 0;
       remote.shield = !!msg.sh;
       if (net.length >= 2) {
@@ -856,21 +902,103 @@ cl.onGmsg = (val) => {
       break;
     }
     case 'dead':
-      if (msg.id) state.remotes.delete(msg.id);
+      if (msg.id) {
+        // Tombstone : les 'state' encore en transit (q <= q de la mort) sont ignorés
+        const dq = Number(msg.q) || 0;
+        if (dq > (state.lastSeq.get(msg.id) || 0)) state.lastSeq.set(msg.id, dq);
+        state.remotes.delete(msg.id);
+        antiCheat.resetPlayer(msg.id);
+      }
       break;
+
+    /* Un joueur qui arrive demande l'état du monde : les autres lui renvoient
+       leur position et la liste des nourritures récemment mangées. */
+    case 'hello': {
+      if (!msg.id || msg.id === state.myId) return;
+      if (state.player && state.running) broadcastState(true);
+      if (state.eatenFoods.size) {
+        const delay = 50 + Math.random() * 350;
+        const to = msg.id;
+        setTimeout(() => {
+          if (state.foodsAnswered.get(to) > Date.now() - 1500) return; // quelqu'un a déjà répondu
+          const now = Date.now();
+          const list = [];
+          for (const [fid, ts] of state.eatenFoods) {
+            const age = now - ts;
+            if (age < 30000) list.push([fid, age]);
+            if (list.length >= 400) break;
+          }
+          if (list.length) sendGame({ t: 'foods', id: state.myId, to, l: list });
+        }, delay);
+      }
+      break;
+    }
+    case 'foods': {
+      if (msg.id === state.myId) return;
+      if (msg.to) state.foodsAnswered.set(msg.to, Date.now());
+      if (msg.to !== state.myId || !Array.isArray(msg.l)) return;
+      const now = Date.now();
+      for (const e of msg.l) {
+        if (!Array.isArray(e)) continue;
+        const have = state.eatenFoods.get(e[0]);
+        const ts = now - (Number(e[1]) || 0);
+        if (!have || ts > have) state.eatenFoods.set(String(e[0]), ts);
+      }
+      break;
+    }
   }
 };
 
-function broadcastState() {
-  if (!state.myId || !state.player) return;
+/* ---------- Séquençage + compression des paquets d'état ---------- */
+let lastSeqSent = 0;
+function nextSeq() {              // strictement croissant, y compris après rechargement de page
+  lastSeqSent = Math.max(lastSeqSent + 1, Date.now());
+  return lastSeqSent;
+}
+
+const TRAIL_STRIDE = 3; // 1 point sur 3 envoyé (≈ 3× moins de données), le reste est reconstruit
+function trailIndices(n, k) {
+  const idx = [];
+  for (let i = 0; i < n; i += k) idx.push(i);
+  if (idx[idx.length - 1] !== n - 1) idx.push(n - 1);
+  return idx;
+}
+function encodeTrail(trail, k) {
+  return trailIndices(trail.length, k).map(i => [Math.round(trail[i].x), Math.round(trail[i].y)]);
+}
+function decodeTrail(pts, k, n) {
+  if (k <= 1 || pts.length < 2) return pts.map(p => ({ x: p[0], y: p[1] }));
+  const idx = trailIndices(n, k);
+  if (idx.length !== pts.length) return pts.map(p => ({ x: p[0], y: p[1] })); // paquet incohérent
+  const out = [];
+  for (let s = 0; s < pts.length - 1; s++) {
+    const a = pts[s], b = pts[s + 1];
+    const span = idx[s + 1] - idx[s];
+    for (let j = 0; j < span; j++) {
+      const t = j / span;
+      out.push({ x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t });
+    }
+  }
+  const last = pts[pts.length - 1];
+  out.push({ x: last[0], y: last[1] });
+  return out;
+}
+
+function broadcastState(force) {
+  if (!state.myId || !state.player || !state.running) return;
+  // Anti-embouteillage : si la socket a du retard d'envoi, on saute ce paquet (le suivant est plus frais)
+  if (!force && cl.ws && cl.ws.bufferedAmount > 32768) return;
   const p = state.player;
-  const trail = p.trail.map(pt => [Math.round(pt.x), Math.round(pt.y)]);
   sendGame({
     t: 'state',
     id: state.myId,
-    n: state.myName,
+    q: nextSeq(),
+    lf: state.life,
+    n: p.trail.length,
+    k: TRAIL_STRIDE,
+    nm: state.myName,
     c: p.color,
-    p: trail,
+    p: encodeTrail(p.trail, TRAIL_STRIDE),
     s: p.score,
     sh: isShielded(p) ? 1 : 0,
     tp: p.tpCount || 0,
