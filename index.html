@@ -1,0 +1,1431 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0d0d0d">
+<title>Snake.io — Multijoueur CloudLink</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; position: fixed; overscroll-behavior: none;
+    touch-action: none; background: #0d0d0d; color: #fff;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  }
+  canvas { display: block; position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+
+  #hud {
+    position: fixed; top: calc(12px + env(safe-area-inset-top));
+    left: calc(12px + env(safe-area-inset-left));
+    font-size: 14px; line-height: 1.45;
+    text-shadow: 0 0 6px #000, 0 0 12px #000;
+    pointer-events: none; z-index: 10;
+  }
+  #hud .score { font-size: 26px; font-weight: bold; color: #00ff88; }
+  #hud .row { opacity: 0.85; }
+
+  #leaderboard {
+    position: fixed; top: calc(12px + env(safe-area-inset-top));
+    right: calc(12px + env(safe-area-inset-right));
+    background: rgba(0,0,0,0.55);
+    border: 1px solid rgba(0,255,136,0.35);
+    border-radius: 10px; padding: 8px 12px; min-width: 150px;
+    font-size: 12px; z-index: 10;
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    pointer-events: none;
+  }
+  #leaderboard h3 {
+    margin: 0 0 6px; font-size: 10px; text-transform: uppercase;
+    letter-spacing: 2px; color: #00ff88; opacity: 0.9;
+  }
+  #leaderboard .row { display: flex; justify-content: space-between; padding: 1px 0; gap: 8px; }
+  #leaderboard .row.me { color: #00ff88; font-weight: bold; }
+  #leaderboard .row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100px; }
+
+  #status {
+    position: fixed; bottom: calc(10px + env(safe-area-inset-bottom));
+    left: calc(12px + env(safe-area-inset-left));
+    font-size: 11px; opacity: 0.7;
+    display: flex; align-items: center; gap: 6px;
+    z-index: 10; pointer-events: none;
+  }
+  #status .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: #ff5555; display: inline-block;
+    transition: background 0.3s;
+  }
+  #status.online .dot { background: #00ff88; box-shadow: 0 0 8px #00ff88; }
+  #anticheat-badge {
+    display: none; margin-left: 6px; font-size: 13px;
+    filter: drop-shadow(0 0 4px #ffaa00);
+  }
+  #room-badge {
+    margin-left: 6px; font-size: 10px; opacity: 0.8;
+    padding: 1px 6px; border-radius: 4px;
+    background: rgba(0,255,136,0.15);
+    border: 1px solid rgba(0,255,136,0.3);
+    color: #00ff88;
+  }
+  #room-badge.hidden { display: none; }
+
+  #menu {
+    position: fixed; inset: 0; height: 100dvh;
+    background: radial-gradient(circle at center, rgba(0,60,30,0.9), rgba(0,0,0,0.97));
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    z-index: 100;
+    padding: calc(20px + env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom));
+    overflow-y: auto; -webkit-overflow-scrolling: touch;
+  }
+  #menu.hidden { display: none; }
+  #menu h1 {
+    font-size: clamp(32px, 9vw, 64px); margin: 0 0 6px;
+    color: #00ff88; text-shadow: 0 0 20px rgba(0,255,136,0.5);
+    letter-spacing: -1px; text-align: center;
+  }
+  #menu .subtitle { opacity: 0.6; margin-bottom: 24px; font-size: 13px; text-align: center; }
+  #menu input {
+    padding: 14px 20px; font-size: 18px;
+    border: 2px solid #00ff88; border-radius: 10px;
+    background: rgba(0,0,0,0.5); color: #fff;
+    margin-bottom: 16px; width: min(280px, 85vw);
+    text-align: center; outline: none;
+    transition: box-shadow 0.2s;
+    -webkit-appearance: none; appearance: none;
+  }
+  #menu input:focus { box-shadow: 0 0 20px rgba(0,255,136,0.4); }
+  #menu button {
+    padding: 18px 52px; font-size: 20px; font-weight: bold;
+    background: #00ff88; color: #0a0a0a;
+    border: none; border-radius: 10px; cursor: pointer;
+    letter-spacing: 1px;
+    transition: transform 0.1s, box-shadow 0.2s;
+    touch-action: manipulation; min-width: 200px;
+  }
+  #menu button:active { transform: scale(0.96); box-shadow: 0 4px 20px rgba(0,255,136,0.3); }
+  #menu .skins { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; max-width: 320px; margin: 4px 0 20px; }
+  #menu .skin {
+    width: 46px; height: 46px; border-radius: 50%;
+    cursor: pointer; position: relative;
+    border: 3px solid transparent;
+    transition: transform 0.1s, border-color 0.2s;
+  }
+  #menu .skin:active { transform: scale(0.92); }
+  #menu .skin.selected { border-color: #fff; box-shadow: 0 0 15px currentColor; }
+  #menu .skin.locked { opacity: 0.25; cursor: not-allowed; }
+  #menu .skin.locked::after {
+    content: '🔒'; position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center; font-size: 18px;
+  }
+  #menu .stats { margin-top: 16px; opacity: 0.75; font-size: 13px; text-align: center; line-height: 1.7; }
+  #menu .stats .num { color: #00ff88; font-weight: bold; }
+  #menu .hint { margin-top: 12px; opacity: 0.5; font-size: 12px; text-align: center; max-width: 280px; }
+
+  .toast {
+    position: fixed; bottom: calc(60px + env(safe-area-inset-bottom));
+    left: 50%; transform: translateX(-50%);
+    background: rgba(0,255,136,0.15); border: 1px solid #00ff88; color: #00ff88;
+    padding: 10px 22px; border-radius: 30px;
+    font-size: 13px; font-weight: 600; pointer-events: none;
+    animation: toastIn 0.4s ease-out; z-index: 200;
+    white-space: nowrap; max-width: 90vw; overflow: hidden; text-overflow: ellipsis;
+  }
+  @keyframes toastIn {
+    from { opacity: 0; transform: translate(-50%, 20px); }
+    to   { opacity: 1; transform: translate(-50%, 0); }
+  }
+
+  @media (max-width: 420px) {
+    #hud .score { font-size: 20px; }
+    #leaderboard { min-width: 120px; font-size: 11px; padding: 6px 10px; }
+    #leaderboard .row .name { max-width: 75px; }
+    #menu .skin { width: 40px; height: 40px; }
+    #menu button { padding: 16px 40px; font-size: 18px; }
+    #room-badge { display: none; }
+  }
+  @media (max-height: 560px) {
+    #menu h1 { font-size: 32px; }
+    #menu .subtitle { margin-bottom: 14px; }
+    #menu input { margin-bottom: 10px; padding: 10px 16px; }
+    #menu .skins { margin: 4px 0 12px; }
+    #menu button { padding: 12px 36px; font-size: 16px; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+
+<div id="hud">
+  <div class="score"><span id="score">0</span></div>
+  <div class="row">Longueur : <span id="length">15</span></div>
+  <div class="row">Record : <span id="highscore">0</span></div>
+</div>
+
+<div id="leaderboard">
+  <h3>Classement</h3>
+  <div id="lb-rows"></div>
+</div>
+
+<div id="status">
+  <span class="dot"></span>
+  <span id="status-text">Connexion…</span>
+  <span id="room-badge" class="hidden">vn_snakeio</span>
+  <span id="anticheat-badge" title="">🛡️</span>
+</div>
+
+<div id="menu">
+  <h1>SNAKE.IO</h1>
+  <div class="subtitle">Multijoueur · CloudLink · room <b>vn_snakeio</b></div>
+  <input id="nameInput" placeholder="Ton pseudo…" maxlength="16" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+  <div class="skins" id="skins"></div>
+  <button id="playBtn">JOUER</button>
+  <div class="stats">Meilleur score : <span class="num" id="bestScore">0</span></div>
+  <div class="hint" id="hint">Touche l'écran pour diriger le serpent</div>
+</div>
+
+<script>
+'use strict';
+
+/* ================================================================
+   DÉTECTION MOBILE
+   ================================================================ */
+const IS_MOBILE = (() => {
+  if (navigator.userAgentData?.mobile) return true;
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) return true;
+  if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return true;
+  return false;
+})();
+
+/* ================================================================
+   PARTIE 1 : CLIENT CLOUDLINK (protocole de l'extension)
+   ================================================================ */
+class CloudLinkClient {
+  constructor() {
+    this.ws = null; this.connected = false;
+    this.handshakeDone = false; this.usernameAccepted = false;
+    this.username = ''; this.clientId = ''; this.users = [];
+    this.onConnect = null; this.onDisconnect = null;
+    this.onGmsg = null; this.onUlist = null; this.onStatus = null;
+    this.reconnectUrl = null; this.reconnectTimer = null;
+    this.reconnectAttempts = 0;
+
+    // État de la room
+    this.roomLinked = false;
+    this.pendingRoom = null;
+    this.onRoomLink = null;
+
+    // Ré-identification automatique (nécessaire après chaque reconnexion)
+    this.nameProvider = null;
+    this.identSent = false;
+    this.watchdog = null;
+  }
+
+  sendIdentity() {
+    if (this.identSent) return;
+    this.identSent = true;
+    const raw = (this.nameProvider && this.nameProvider()) || this.username || '';
+    const name = String(raw).trim().slice(0, 16) || ('Joueur' + Math.floor(Math.random() * 9999));
+    this.username = name;
+    this.send('setid', name, { listener: 'username_cfg' });
+  }
+
+  clearWatchdog() {
+    if (this.watchdog) { clearTimeout(this.watchdog); this.watchdog = null; }
+  }
+
+  connect(url) {
+    if (this.ws && this.ws.readyState <= 1) return; // déjà connecté / en cours
+    this.reconnectUrl = url;
+    this.setStatus('Connexion…', false);
+    try { this.ws = new WebSocket(url); }
+    catch (e) { this.setStatus('Erreur WebSocket', false); this.scheduleReconnect(); return; }
+
+    const ws = this.ws;
+    ws.onopen = () => {
+      this.reconnectAttempts = 0;
+      this.identSent = false;
+      this.send('handshake', {
+        language: 'Web',
+        version: { editorType: 'Web', versionNumber: 1 }
+      }, { listener: 'handshake_cfg' });
+      // Si l'identification n'aboutit pas en 10 s, on force une nouvelle tentative
+      this.clearWatchdog();
+      this.watchdog = setTimeout(() => {
+        if (!this.connected && this.ws === ws) { try { ws.close(); } catch {} }
+      }, 10000);
+    };
+    ws.onmessage = (e) => { if (this.ws === ws) this.handleMessage(e.data); };
+    ws.onclose = () => {
+      if (this.ws !== ws) return; // ancienne socket
+      this.clearWatchdog();
+      const wasConnected = this.connected;
+      this.connected = false;
+      this.handshakeDone = false;
+      this.usernameAccepted = false;
+      this.identSent = false;
+      this.roomLinked = false;
+      this.pendingRoom = null;
+      this.setStatus('Déconnecté', false);
+      if (wasConnected) this.onDisconnect?.();
+      this.scheduleReconnect();
+    };
+    this.ws.onerror = () => {};
+  }
+
+  scheduleReconnect() {
+    if (this.reconnectTimer) return;
+    this.reconnectAttempts++;
+    const delay = Math.min(8000, 500 * this.reconnectAttempts);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.reconnectUrl) this.connect(this.reconnectUrl);
+    }, delay);
+  }
+
+  setStatus(text, online) { this.onStatus?.(text, online); }
+
+  handleMessage(raw) {
+    let packet;
+    try { packet = JSON.parse(raw); } catch { return; }
+    if (!packet || !packet.cmd) return;
+
+    switch (packet.cmd) {
+      case 'statuscode': {
+        const code = String(packet.code || packet.val || '');
+
+        if (packet.listener === 'handshake_cfg') {
+          this.handshakeDone = true;
+          this.sendIdentity(); // automatique, même sans cliquer sur JOUER
+        }
+        else if (packet.listener === 'username_cfg') {
+          if (code.includes('I:100')) {
+            this.usernameAccepted = true;
+            this.clearWatchdog();
+            this.username = packet.val?.username || this.username;
+            this.clientId = packet.val?.id || packet.val?.uuid || '';
+            this.connected = true;
+            this.setStatus('Connecté', true);
+            this.onConnect?.();
+          } else {
+            this.username = this.username + Math.floor(Math.random() * 999);
+            this.send('setid', this.username, { listener: 'username_cfg' });
+          }
+        }
+        else if (packet.listener === 'link') {
+          const room = this.pendingRoom;
+          this.pendingRoom = null;
+          if (code.includes('I:100')) {
+            this.roomLinked = true;
+            this.onRoomLink?.(true, room);
+          } else {
+            this.onRoomLink?.(false, room, code);
+          }
+        }
+        break;
+      }
+      case 'client_obj':
+        if (packet.val) {
+          this.clientId = packet.val.id || packet.val.uuid || this.clientId;
+          if (packet.val.username) this.username = packet.val.username;
+        }
+        break;
+      case 'ulist':
+        if (packet.mode === 'set') { this.users = Array.isArray(packet.val) ? packet.val : []; }
+        else if (packet.mode === 'add') { if (packet.val) this.users.push(packet.val); }
+        else if (packet.mode === 'remove') {
+          if (packet.val) {
+            const id = packet.val.id || packet.val.uuid;
+            this.users = this.users.filter(u => (u.id || u.uuid) !== id);
+          }
+        } else if (Array.isArray(packet.val)) { this.users = packet.val; }
+        this.onUlist?.(this.users);
+        break;
+      case 'gmsg': this.onGmsg?.(packet.val); break;
+    }
+  }
+
+  send(cmd, val, extra = {}) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    try { this.ws.send(JSON.stringify({ cmd, val, ...extra })); return true; }
+    catch { return false; }
+  }
+
+  setUsername(name) {
+    // L'identification est déjà faite automatiquement après le handshake.
+    if (!this.usernameAccepted && !this.identSent) this.username = name;
+  }
+
+  joinRoom(roomName) {
+    if (!this.connected) return false;
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    if (this.roomLinked) return true;
+    this.pendingRoom = roomName;
+    this.send('link', [roomName], { listener: 'link' });
+    return true;
+  }
+
+  disconnect() {
+    this.reconnectUrl = null;
+    if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
+    if (this.ws) { try { this.ws.close(1000, 'bye'); } catch {} this.ws = null; }
+    this.roomLinked = false;
+    this.pendingRoom = null;
+  }
+}
+
+/* ================================================================
+   PARTIE 2 : JEU SNAKE.IO
+   ================================================================ */
+const canvas   = document.getElementById('game');
+const ctx      = canvas.getContext('2d', { alpha: false });
+const scoreEl  = document.getElementById('score');
+const lengthEl = document.getElementById('length');
+const highEl   = document.getElementById('highscore');
+const bestEl   = document.getElementById('bestScore');
+const menu     = document.getElementById('menu');
+const nameIn   = document.getElementById('nameInput');
+const playBtn  = document.getElementById('playBtn');
+const skinsEl  = document.getElementById('skins');
+const lbRows   = document.getElementById('lb-rows');
+const statusEl = document.getElementById('status');
+const statusTx = document.getElementById('status-text');
+const hintEl   = document.getElementById('hint');
+const acBadge  = document.getElementById('anticheat-badge');
+const roomBadge = document.getElementById('room-badge');
+
+const SERVER_URL = 'wss://cl.mikedev101.cc/';
+const ROOM_NAME  = 'vn_snakeio';
+
+/* ---------- Skins ---------- */
+const ALL_SKINS = [
+  { color: '#00ff88', unlock: 0,    name: 'Vert'   },
+  { color: '#ff5555', unlock: 0,    name: 'Rouge'  },
+  { color: '#5599ff', unlock: 0,    name: 'Bleu'   },
+  { color: '#ffaa00', unlock: 0,    name: 'Orange' },
+  { color: '#ff55ff', unlock: 50,   name: 'Violet' },
+  { color: '#ffff55', unlock: 100,  name: 'Jaune'  },
+  { color: '#ff8800', unlock: 200,  name: 'Or'     },
+  { color: '#ffffff', unlock: 500,  name: 'Blanc'  },
+  { color: '#ff0088', unlock: 1000, name: 'Rose'   },
+];
+
+/* ---------- État global ---------- */
+const state = {
+  running: false,
+  mouseX: 0, mouseY: 0, pointerActive: false,
+  camera: { x: 0, y: 0 },
+  player: null,
+  remotes: new Map(),
+  eatenFoods: new Map(),
+  currentFoods: [],
+  myId: '', myName: '',
+  myColor: '#00ff88',
+  score: 0, bestScore: 0,
+  unlockedSkins: [], selectedSkin: '#00ff88',
+  lbTimer: 0, lastBroadcast: 0,
+  effects: { shadowBlur: IS_MOBILE ? 6 : 14, glowFood: !IS_MOBILE },
+};
+
+const foodCache = new Map();
+
+/* ---------- Persistance ---------- */
+function loadStorage() {
+  try {
+    state.bestScore = parseInt(localStorage.getItem('snakeio_best') || '0', 10) || 0;
+    const sk = localStorage.getItem('snakeio_skins');
+    if (sk) { const arr = JSON.parse(sk); if (Array.isArray(arr)) state.unlockedSkins = arr; }
+    if (!state.unlockedSkins.length) {
+      state.unlockedSkins = ALL_SKINS.filter(s => s.unlock === 0).map(s => s.color);
+    }
+    const sel = localStorage.getItem('snakeio_skin');
+    if (sel && state.unlockedSkins.includes(sel)) state.selectedSkin = sel;
+    const nm = localStorage.getItem('snakeio_name');
+    if (nm) nameIn.value = nm;
+  } catch (e) {}
+}
+function saveStorage() {
+  try {
+    localStorage.setItem('snakeio_best', String(state.bestScore));
+    localStorage.setItem('snakeio_skins', JSON.stringify(state.unlockedSkins));
+    localStorage.setItem('snakeio_skin', state.selectedSkin);
+    localStorage.setItem('snakeio_name', state.myName || '');
+  } catch (e) {}
+}
+
+/* ================================================================
+   SERPENT : approche "follower"
+   ================================================================ */
+class Snake {
+  constructor(x, y, color, name, isLocal) {
+    this.spacing = 5;
+    this.segmentCount = 15;
+    this.radius = IS_MOBILE ? 13 : 12;
+    this.speed = 200;
+    this.angle = 0;
+    this.targetAngle = 0;
+    this.color = color;
+    this.name = name || 'Player';
+    this.score = 0;
+    this.isLocal = !!isLocal;
+    this.trail = [];
+    for (let i = 0; i < this.segmentCount; i++) {
+      this.trail.push({ x: x - i * this.spacing, y });
+    }
+  }
+  step(dt) {
+    let diff = this.targetAngle - this.angle;
+    while (diff >  Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    const maxTurn = 7 * dt;
+    if (Math.abs(diff) <= maxTurn) this.angle = this.targetAngle;
+    else this.angle += Math.sign(diff) * maxTurn;
+
+    const head = this.trail[0];
+    head.x += Math.cos(this.angle) * this.speed * dt;
+    head.y += Math.sin(this.angle) * this.speed * dt;
+
+    for (let i = 1; i < this.trail.length; i++) {
+      const prev = this.trail[i - 1], curr = this.trail[i];
+      const dx = prev.x - curr.x, dy = prev.y - curr.y;
+      const d = Math.hypot(dx, dy);
+      if (d > this.spacing) {
+        const r = (d - this.spacing) / d;
+        curr.x += dx * r; curr.y += dy * r;
+      }
+    }
+  }
+  grow(amount) {
+    this.score += amount * 10;
+    const target = this.segmentCount + amount;
+    while (this.trail.length < target) {
+      const tail = this.trail[this.trail.length - 1] || { x: 0, y: 0 };
+      this.trail.push({ x: tail.x, y: tail.y });
+    }
+    this.segmentCount = target;
+  }
+  getHead() { return this.trail[0]; }
+}
+
+/* ================================================================
+   NOURRITURE DÉTERMINISTE
+   ================================================================ */
+function hash2d(x, y) {
+  let h = (x * 374761393 + y * 668265263) | 0;
+  h = ((h ^ (h >> 13)) * 1274126177) | 0;
+  return Math.abs(h ^ (h >> 16));
+}
+const FOOD_COLORS = ['#ff6b6b', '#feca57', '#48dbfb', '#1dd1a1', '#ff9ff3', '#54a0ff'];
+
+function generateFoodsForCell(cx, cy) {
+  const cell = 200;
+  const i = cx, j = cy;
+  const h = hash2d(i, j);
+  const count = (h % 3) + 1;
+  const foods = [];
+  for (let k = 0; k < count; k++) {
+    const h2 = hash2d(i * 7 + k, j * 13 + k * 3);
+    const fx = i * cell + (h2 % cell);
+    const fy = j * cell + ((h2 >> 8) % cell);
+    const color = FOOD_COLORS[(h2 >> 16) % FOOD_COLORS.length];
+    const value = 1 + ((h2 >> 20) % 3);
+    foods.push({ id: `${i},${j},${k}`, x: fx, y: fy, color, value });
+  }
+  return foods;
+}
+
+function getFoodInArea(cx, cy, radius) {
+  const cell = 200;
+  const minX = Math.floor((cx - radius) / cell);
+  const maxX = Math.floor((cx + radius) / cell);
+  const minY = Math.floor((cy - radius) / cell);
+  const maxY = Math.floor((cy + radius) / cell);
+  const now  = Date.now();
+  const result = [];
+  for (let i = minX; i <= maxX; i++) {
+    for (let j = minY; j <= maxY; j++) {
+      const key = i + ',' + j;
+      let foods = foodCache.get(key);
+      if (!foods) { foods = generateFoodsForCell(i, j); foodCache.set(key, foods); }
+      for (const f of foods) {
+        if (Math.abs(f.x) > WORLD_HALF || Math.abs(f.y) > WORLD_HALF) continue; // hors du monde
+        const eaten = state.eatenFoods.get(f.id);
+        if (eaten && now - eaten < 30000) continue;
+        result.push(f);
+      }
+    }
+  }
+  return result;
+}
+
+function findFoodById(id) {
+  const parts = String(id).split(',');
+  if (parts.length !== 3) return null;
+  const [i, j, k] = parts.map(Number);
+  if (isNaN(i) || isNaN(j) || isNaN(k)) return null;
+  const key = i + ',' + j;
+  let foods = foodCache.get(key);
+  if (!foods) { foods = generateFoodsForCell(i, j); foodCache.set(key, foods); }
+  return foods[k] || null;
+}
+
+/* ================================================================
+   ANTI-TRICHE PAR CORÉGULATION
+   ================================================================ */
+class AntiCheat {
+  constructor() {
+    this.MY_ID = null;
+    this.MAX_SPEED          = 200;
+    this.SPEED_TOLERANCE    = 2.5;
+    this.MAX_SCORE_RATE     = 300;
+    this.SUSPICION_LIMIT    = 4;
+    this.CLEAN_THRESHOLD    = 5;
+    this.REPORT_THRESHOLD   = 2;
+    this.REPORT_COOLDOWN_MS = 1000;
+
+    this.suspicion          = new Map();
+    this.trustedReporters   = new Set();
+    this.cleanPlayers       = new Set();
+    this.flagged            = new Set();
+    this.reports            = new Map();
+  }
+
+  setMyId(id) { this.MY_ID = id; }
+
+  validateState(id, statePacket, now) {
+    if (id === this.MY_ID) return true;
+    if (this.flagged.has(id)) return false;
+
+    const trail = statePacket.p;
+    if (!Array.isArray(trail) || trail.length < 2) return true;
+
+    if (trail.length > 500) {
+      this._localFlag(id, 'trail-length');
+      return false;
+    }
+
+    const head  = trail[0];
+    const score = Number(statePacket.s) || 0;
+    const prev  = this.suspicion.get(id);
+
+    const tp = Number(statePacket.tp) || 0;
+    if (!prev) {
+      this.suspicion.set(id, {
+        lastHead: head, lastTime: now, lastScore: score,
+        hits: 0, cleanStreak: 0, lastReport: 0, lastTp: tp,
+      });
+      return true;
+    }
+
+    // Téléportation légitime (retour dans la zone) : on ne compare pas la vitesse
+    if (tp !== prev.lastTp) {
+      prev.lastTp = tp;
+      prev.lastHead = head; prev.lastTime = now; prev.lastScore = score;
+      return true;
+    }
+
+    const dt = now - prev.lastTime;
+    if (dt < 40 || dt > 2000) {
+      prev.lastHead = head; prev.lastTime = now; prev.lastScore = score;
+      return true;
+    }
+
+    let suspicious = false;
+
+    const dist  = Math.hypot(head[0] - prev.lastHead[0], head[1] - prev.lastHead[1]);
+    const speed = dist / (dt / 1000);
+    if (speed > this.MAX_SPEED * this.SPEED_TOLERANCE) suspicious = true;
+
+    const dScore = score - prev.lastScore;
+    if (dScore > 0) {
+      const rate = dScore / (dt / 1000);
+      if (rate > this.MAX_SCORE_RATE) suspicious = true;
+    }
+
+    prev.lastHead = head; prev.lastTime = now; prev.lastScore = score;
+
+    if (suspicious) {
+      prev.hits++;
+      prev.cleanStreak = 0;
+      if (now - prev.lastReport > this.REPORT_COOLDOWN_MS) {
+        this._emitReport(id, 'speed-or-score');
+        prev.lastReport = now;
+      }
+      if (prev.hits >= this.SUSPICION_LIMIT) {
+        this._localFlag(id, 'local-suspicion');
+        prev.hits = 0;
+      }
+      return false;
+    } else {
+      prev.hits = Math.max(0, prev.hits - 1);
+      prev.cleanStreak++;
+      if (prev.cleanStreak >= this.CLEAN_THRESHOLD) {
+        this.trustedReporters.add(id);
+        this.cleanPlayers.add(id);
+      }
+      return true;
+    }
+  }
+
+  _localFlag(id, reason) {
+    if (this.flagged.has(id)) return;
+    this.flagged.add(id);
+    this.trustedReporters.delete(id);
+    this.cleanPlayers.delete(id);
+    console.warn(`[AntiCheat] Flag local : ${id} (${reason})`);
+    this._emitReport(id, reason);
+    updateAntiCheatBadge();
+  }
+
+  _emitReport(targetId, reason) {
+    if (!this.MY_ID) return;
+    sendGame({ t: 'cheat', from: this.MY_ID, target: targetId, reason });
+  }
+
+  receiveReport(packet) {
+    const { from, target } = packet || {};
+    if (!from || !target) return;
+    if (from === this.MY_ID) return;
+    if (target === this.MY_ID) return;
+    if (this.flagged.has(target)) return;
+    if (!this.trustedReporters.has(from)) return;
+    if (this.cleanPlayers.has(target)) {
+      console.warn(`[AntiCheat] Rapport suspect de ${from} contre ${target} (propre localement)`);
+      return;
+    }
+
+    let map = this.reports.get(target);
+    if (!map) { map = new Map(); this.reports.set(target, map); }
+    map.set(from, (map.get(from) || 0) + 1);
+
+    if (map.size >= this.REPORT_THRESHOLD) {
+      this.flagged.add(target);
+      this.trustedReporters.delete(target);
+      this.cleanPlayers.delete(target);
+      console.warn(`[AntiCheat] Flag consensus : ${target} (${map.size} rapporteurs distincts)`);
+      updateAntiCheatBadge();
+    }
+  }
+
+  isFlagged(id) { return this.flagged.has(id); }
+}
+
+const antiCheat = new AntiCheat();
+
+function updateAntiCheatBadge() {
+  if (!acBadge) return;
+  const count = antiCheat.flagged.size;
+  acBadge.style.display = count > 0 ? 'inline' : 'none';
+  acBadge.title = count > 0
+    ? `${count} joueur(s) ignoré(s) — anti-triche par corégulation`
+    : '';
+}
+
+/* ================================================================
+   RÉSEAU ↔ JEU
+   ================================================================ */
+const cl = new CloudLinkClient();
+
+/* Envoi isolé : uniquement une fois la room vn_snakeio liée, et chaque
+   message est marqué avec le nom de la room (filtré à la réception). */
+function sendGame(payload) {
+  if (!cl.connected || !cl.roomLinked) return false;
+  return cl.send('gmsg', { ...payload, r: ROOM_NAME });
+}
+
+function updateStatusText() {
+  let text = 'Connexion…';
+  let online = false;
+  if (cl.connected && cl.roomLinked) {
+    text = 'Connecté';
+    online = true;
+  } else if (cl.connected) {
+    text = 'Connexion à la room…';
+  } else if (cl.handshakeDone) {
+    text = 'Identification…';
+  }
+  statusTx.textContent = text;
+  statusEl.classList.toggle('online', online);
+  roomBadge.classList.toggle('hidden', !(cl.connected && cl.roomLinked));
+}
+
+cl.onStatus = () => updateStatusText();
+
+cl.onConnect = () => {
+  state.myId = cl.clientId || cl.username || state.myId;
+  state.myName = cl.username || state.myName;
+  antiCheat.setMyId(state.myId);
+  updateStatusText();
+
+  // Rejoindre la room isolée vn_snakeio
+  cl.joinRoom(ROOM_NAME);
+};
+
+cl.onDisconnect = () => {
+  state.myId = '';
+  state.remotes.clear(); // les autres joueurs seront ré-annoncés après reconnexion
+  updateStatusText();
+  showToast('⚠️ Connexion perdue — reconnexion…');
+};
+
+cl.nameProvider = () => {
+  try {
+    return nameIn.value.trim() || localStorage.getItem('snakeio_name') || '';
+  } catch { return nameIn.value.trim(); }
+};
+
+cl.onUlist = () => {};
+
+cl.onRoomLink = (ok, room, code) => {
+  if (ok) {
+    console.log(`[CloudLink] Room "${room}" rejointe`);
+    updateStatusText();
+  } else {
+    console.warn(`[CloudLink] Échec link room "${room}" : ${code}`);
+    updateStatusText();
+    setTimeout(() => {
+      if (cl.connected && !cl.roomLinked) cl.joinRoom(ROOM_NAME);
+    }, 2000);
+  }
+};
+
+cl.onGmsg = (val) => {
+  let msg = val;
+  if (typeof msg === 'string') {
+    try { msg = JSON.parse(msg); } catch { return; }
+  }
+  if (!msg || !msg.t) return;
+  if (msg.r !== ROOM_NAME) return; // ignore tout ce qui ne vient pas de la room du jeu
+
+  if (msg.t === 'cheat') {
+    antiCheat.receiveReport(msg);
+    return;
+  }
+
+  if (msg.id && antiCheat.isFlagged(msg.id)) return;
+
+  switch (msg.t) {
+    case 'state': {
+      if (!msg.id || msg.id === state.myId) return;
+      const ok = antiCheat.validateState(msg.id, msg, Date.now());
+      if (!ok) return;
+
+      let remote = state.remotes.get(msg.id);
+      const net = msg.p.map(p => ({ x: p[0], y: p[1] }));
+      if (!remote) {
+        remote = new Snake(0, 0, msg.c, msg.n, false);
+        remote.trail = net.map(p => ({ x: p.x, y: p.y })); // affichage (lissé)
+        state.remotes.set(msg.id, remote);
+      }
+      // Dernier snapshot réseau = cible vers laquelle on interpole
+      const tpv = Number(msg.tp) || 0;
+      if (remote.tp !== undefined && remote.tp !== tpv) remote.snap = true; // téléportation : pas d'interpolation
+      remote.tp = tpv;
+      remote.net = net;
+      remote.netTime = performance.now();
+      remote.segmentCount = net.length;
+      remote.color = msg.c;
+      remote.name  = msg.n;
+      remote.score = msg.s || 0;
+      remote.shield = !!msg.sh;
+      if (net.length >= 2) {
+        remote.netAngle = Math.atan2(net[0].y - net[1].y, net[0].x - net[1].x);
+        if (remote.angle === undefined || remote.angle === 0) remote.angle = remote.netAngle;
+      }
+      remote.targetAngle = remote.angle;
+      remote.lastUpdate = Date.now();
+      break;
+    }
+    case 'eat': {
+      if (msg.id && msg.id !== state.myId && msg.x !== undefined && msg.y !== undefined) {
+        const food = findFoodById(msg.f);
+        if (food) {
+          const dist = Math.hypot(food.x - msg.x, food.y - msg.y);
+          if (dist > 100) {
+            antiCheat._localFlag(msg.id, `food-distance=${dist.toFixed(0)}`);
+            return;
+          }
+        }
+      }
+      state.eatenFoods.set(msg.f, Date.now());
+      break;
+    }
+    case 'dead':
+      if (msg.id) state.remotes.delete(msg.id);
+      break;
+  }
+};
+
+function broadcastState() {
+  if (!state.myId || !state.player) return;
+  const p = state.player;
+  const trail = p.trail.map(pt => [Math.round(pt.x), Math.round(pt.y)]);
+  sendGame({
+    t: 'state',
+    id: state.myId,
+    n: state.myName,
+    c: p.color,
+    p: trail,
+    s: p.score,
+    sh: isShielded(p) ? 1 : 0,
+    tp: p.tpCount || 0,
+  });
+}
+
+/* ================================================================
+   VIEWPORT / RESIZE
+   ================================================================ */
+let resizePending = false;
+function resize() {
+  if (resizePending) return;
+  resizePending = true;
+  requestAnimationFrame(() => {
+    resizePending = false;
+    const w = window.innerWidth, h = window.innerHeight;
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  });
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 120));
+resize();
+
+/* ================================================================
+   ENTRÉES
+   ================================================================ */
+function setPointer(x, y) {
+  state.mouseX = x; state.mouseY = y; state.pointerActive = true;
+}
+canvas.addEventListener('pointerdown', e => { e.preventDefault(); setPointer(e.clientX, e.clientY); }, { passive: false });
+canvas.addEventListener('pointermove', e => {
+  e.preventDefault();
+  if (e.pointerType === 'mouse' || state.pointerActive) setPointer(e.clientX, e.clientY);
+}, { passive: false });
+canvas.addEventListener('pointerup', () => { state.pointerActive = false; });
+canvas.addEventListener('pointercancel', () => { state.pointerActive = false; });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+window.addEventListener('keydown', e => {
+  if (!state.running || !state.player) return;
+  const p = state.player;
+  if (e.key === 'ArrowLeft')  p.targetAngle = Math.PI;
+  if (e.key === 'ArrowRight') p.targetAngle = 0;
+  if (e.key === 'ArrowUp')    p.targetAngle = -Math.PI / 2;
+  if (e.key === 'ArrowDown')  p.targetAngle =  Math.PI / 2;
+});
+
+/* ================================================================
+   BOUCLIER + SPAWN SÉCURISÉ
+   ================================================================ */
+const SHIELD_MS       = 3500;   // durée du bouclier au démarrage
+const WORLD_HALF      = 1000;   // monde 2000×2000 centré sur (0,0)
+const SAFE_HALF       = 950;    // zone de retour 1900×1900
+const SPAWN_MIN       = -SAFE_HALF;
+const SPAWN_MAX       =  SAFE_HALF;
+const SPAWN_SAFE_DIST = 350;    // distance mini à tout autre serpent
+
+function isShielded(snake) {
+  return !!snake && snake.shieldUntil !== undefined && Date.now() < snake.shieldUntil;
+}
+
+function findSafeSpawn() {
+  const now = Date.now();
+  const others = [];
+  for (const [id, r] of state.remotes) {
+    if (antiCheat.isFlagged(id)) continue;
+    if (now - (r.lastUpdate || 0) > 5000) continue;
+    others.push(r);
+  }
+  const minDistTo = (x, y) => {
+    let best = Infinity;
+    for (const r of others) {
+      const t = r.net || r.trail;
+      for (let i = 0; i < t.length; i += 3) {
+        const d = Math.hypot(t[i].x - x, t[i].y - y);
+        if (d < best) best = d;
+      }
+    }
+    return best;
+  };
+  let bestPos = null, bestDist = -1;
+  for (let n = 0; n < 80; n++) {
+    const x = SPAWN_MIN + Math.random() * (SPAWN_MAX - SPAWN_MIN);
+    const y = SPAWN_MIN + Math.random() * (SPAWN_MAX - SPAWN_MIN);
+    const d = minDistTo(x, y);
+    if (d >= SPAWN_SAFE_DIST) return { x, y };
+    if (d > bestDist) { bestDist = d; bestPos = { x, y }; }
+  }
+  return bestPos; // à défaut, le point le plus éloigné trouvé
+}
+
+/* ================================================================
+   BOUCLE DE JEU
+   ================================================================ */
+let lastTime = 0;
+
+function update(dt) {
+  if (!state.running || !state.player) return;
+  const player = state.player;
+
+  const dx = state.mouseX - canvas.width  / 2;
+  const dy = state.mouseY - canvas.height / 2;
+  if (Math.hypot(dx, dy) > (IS_MOBILE ? 20 : 15)) {
+    player.targetAngle = Math.atan2(dy, dx);
+  }
+
+  player.step(dt);
+
+  // Limites du monde : si la tête sort, on téléporte tout le serpent dans la zone 1900×1900
+  {
+    const h = player.getHead();
+    let sx = 0, sy = 0;
+    if (h.x >  WORLD_HALF) sx =  SAFE_HALF - h.x;
+    else if (h.x < -WORLD_HALF) sx = -SAFE_HALF - h.x;
+    if (h.y >  WORLD_HALF) sy =  SAFE_HALF - h.y;
+    else if (h.y < -WORLD_HALF) sy = -SAFE_HALF - h.y;
+    if (sx || sy) {
+      for (const p of player.trail) { p.x += sx; p.y += sy; }
+      player.tpCount = (player.tpCount || 0) + 1;
+      broadcastState(); // prévient les autres tout de suite
+    }
+  }
+
+  const head = player.getHead();
+  state.camera.x = head.x;
+  state.camera.y = head.y;
+
+  const viewR = Math.hypot(canvas.width, canvas.height) / 2 + 150;
+  const foods = getFoodInArea(head.x, head.y, viewR);
+  state.currentFoods = foods;
+
+  for (const f of foods) {
+    if (Math.hypot(f.x - head.x, f.y - head.y) < player.radius + 7) {
+      state.eatenFoods.set(f.id, Date.now());
+      player.grow(f.value);
+      if (state.myId) {
+        sendGame({
+          t: 'eat',
+          f: f.id,
+          id: state.myId,
+          x: Math.round(head.x),
+          y: Math.round(head.y),
+        });
+      }
+    }
+  }
+
+  /* Auto-collision désactivée : le serpent passe par-dessus sa queue */
+
+  for (const [id, r] of state.remotes) {
+    if (antiCheat.isFlagged(id)) continue;
+    if (Date.now() - (r.lastUpdate || 0) > 5000) {
+      state.remotes.delete(id);
+      continue;
+    }
+    // Bouclier : ni on meurt, ni un joueur protégé ne nous tue
+    if (isShielded(player) || r.shield) continue;
+    for (let i = 2; i < r.trail.length; i += 2) {
+      const seg = r.trail[i];
+      if (Math.hypot(seg.x - head.x, seg.y - head.y) < player.radius + r.radius * 0.8) {
+        return gameOver();
+      }
+    }
+  }
+
+  /* Lissage des joueurs distants : interpolation vers le dernier snapshot
+     + extrapolation (dead reckoning) selon la direction de la tête. */
+  const smooth = 1 - Math.exp(-dt * 14);
+  for (const [id, r] of state.remotes) {
+    if (antiCheat.isFlagged(id) || !r.net || !r.net.length) continue;
+
+    const elapsed = Math.min(0.25, (performance.now() - r.netTime) / 1000);
+    const ang = r.netAngle !== undefined ? r.netAngle : r.angle;
+    const ex = Math.cos(ang) * r.speed * elapsed;
+    const ey = Math.sin(ang) * r.speed * elapsed;
+    const net = r.net;
+
+    // Ajuster la longueur de la trail affichée à celle du snapshot
+    while (r.trail.length < net.length) {
+      const t = r.trail[r.trail.length - 1] || net[0];
+      r.trail.push({ x: t.x, y: t.y });
+    }
+    if (r.trail.length > net.length) r.trail.length = net.length;
+
+    // Téléportation si l'écart est énorme (respawn, lag important)
+    const h0 = r.trail[0];
+    if (r.snap || Math.hypot(h0.x - (net[0].x + ex), h0.y - (net[0].y + ey)) > 400) {
+      r.snap = false;
+      for (let i = 0; i < net.length; i++) {
+        r.trail[i].x = net[i].x + ex; r.trail[i].y = net[i].y + ey;
+      }
+    } else {
+      for (let i = 0; i < net.length; i++) {
+        const p = r.trail[i];
+        p.x += (net[i].x + ex - p.x) * smooth;
+        p.y += (net[i].y + ey - p.y) * smooth;
+      }
+    }
+
+    // Angle affiché dérivé de la trail lissée
+    if (r.trail.length >= 2) {
+      const target = Math.atan2(r.trail[0].y - r.trail[1].y, r.trail[0].x - r.trail[1].x);
+      let da = target - r.angle;
+      while (da >  Math.PI) da -= Math.PI * 2;
+      while (da < -Math.PI) da += Math.PI * 2;
+      r.angle += da * smooth;
+    }
+  }
+
+  state.score = player.score;
+  scoreEl.textContent  = player.score;
+  lengthEl.textContent = player.segmentCount;
+  highEl.textContent   = state.bestScore;
+}
+
+function render() {
+  ctx.fillStyle = '#0d0d0d';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const camX = state.camera.x, camY = state.camera.y;
+  const offX = canvas.width  / 2 - camX;
+  const offY = canvas.height / 2 - camY;
+
+  const grid = 120;
+  ctx.strokeStyle = '#161616';
+  ctx.lineWidth = 1;
+  const gx0 = Math.floor((camX - canvas.width  / 2) / grid) * grid;
+  const gy0 = Math.floor((camY - canvas.height / 2) / grid) * grid;
+  for (let x = gx0; x < camX + canvas.width / 2 + grid; x += grid) {
+    ctx.beginPath(); ctx.moveTo(x + offX, 0); ctx.lineTo(x + offX, canvas.height); ctx.stroke();
+  }
+  for (let y = gy0; y < camY + canvas.height / 2 + grid; y += grid) {
+    ctx.beginPath(); ctx.moveTo(0, y + offY); ctx.lineTo(canvas.width, y + offY); ctx.stroke();
+  }
+
+  // Limites du monde : zone extérieure assombrie + bordure
+  {
+    const L = -WORLD_HALF + offX, R = WORLD_HALF + offX;
+    const T = -WORLD_HALF + offY, B = WORLD_HALF + offY;
+    const W = canvas.width, H = canvas.height;
+    ctx.fillStyle = 'rgba(120,0,0,0.28)';
+    if (T > 0)  ctx.fillRect(0, 0, W, Math.min(H, T));
+    if (B < H)  ctx.fillRect(0, Math.max(0, B), W, H - Math.max(0, B));
+    const y0 = Math.max(0, T), y1 = Math.min(H, B);
+    if (L > 0 && y1 > y0) ctx.fillRect(0, y0, Math.min(W, L), y1 - y0);
+    if (R < W && y1 > y0) ctx.fillRect(Math.max(0, R), y0, W - Math.max(0, R), y1 - y0);
+    ctx.strokeStyle = '#ff3355';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(L, T, R - L, B - T);
+  }
+
+  for (const f of state.currentFoods) {
+    const sx = f.x + offX, sy = f.y + offY;
+    if (sx < -20 || sx > canvas.width + 20 || sy < -20 || sy > canvas.height + 20) continue;
+    const r = 5 + f.value;
+    if (state.effects.glowFood) { ctx.shadowColor = f.color; ctx.shadowBlur = 10; }
+    ctx.fillStyle = f.color;
+    ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
+    if (state.effects.glowFood) ctx.shadowBlur = 0;
+  }
+
+  for (const [id, r] of state.remotes) {
+    if (antiCheat.isFlagged(id)) continue;
+    if (Date.now() - (r.lastUpdate || 0) > 5000) continue;
+    const h = r.trail[0];
+    if (!h) continue;
+    const sx = h.x + offX, sy = h.y + offY;
+    if (sx < -600 || sx > canvas.width + 600 || sy < -600 || sy > canvas.height + 600) continue;
+    drawSnake(r, offX, offY, false);
+  }
+
+  if (state.player) drawSnake(state.player, offX, offY, true);
+
+  if (IS_MOBILE && state.pointerActive && state.running) {
+    const cx = canvas.width / 2, cy = canvas.height / 2;
+    ctx.strokeStyle = 'rgba(0,255,136,0.25)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(state.mouseX, state.mouseY); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(0,255,136,0.35)';
+    ctx.beginPath(); ctx.arc(state.mouseX, state.mouseY, 22, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function drawSnake(snake, offX, offY, isLocal) {
+  const trail = snake.trail;
+  if (!trail.length) return;
+
+  ctx.strokeStyle = snake.color;
+  ctx.lineWidth = snake.radius * 2;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (isLocal || !IS_MOBILE) {
+    ctx.shadowColor = snake.color;
+    ctx.shadowBlur = state.effects.shadowBlur;
+  }
+  ctx.beginPath();
+  for (let i = 0; i < trail.length; i++) {
+    const x = trail[i].x + offX, y = trail[i].y + offY;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  const head = trail[0];
+  const hx = head.x + offX, hy = head.y + offY;
+  ctx.beginPath();
+  ctx.arc(hx, hy, snake.radius * 1.15, 0, Math.PI * 2);
+  ctx.fillStyle = snake.color;
+  ctx.fill();
+
+  // Bouclier : halo pulsant autour de la tête
+  const shielded = isLocal ? isShielded(snake) : !!snake.shield;
+  if (shielded) {
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 120);
+    let blink = 1;
+    if (isLocal) {
+      const left = snake.shieldUntil - Date.now();
+      if (left < 1000) blink = Math.floor(left / 100) % 2 ? 1 : 0.35; // clignote avant la fin
+    }
+    ctx.save();
+    ctx.globalAlpha = blink;
+    ctx.strokeStyle = '#66ddff';
+    ctx.lineWidth = 3;
+    ctx.shadowColor = '#66ddff';
+    ctx.shadowBlur = IS_MOBILE ? 6 : 14;
+    ctx.beginPath();
+    ctx.arc(hx, hy, snake.radius * (2.0 + pulse * 0.25), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(102,221,255,0.12)';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const eyeOff = snake.radius * 0.55, eyeR = snake.radius * 0.28;
+  const fx = Math.cos(snake.angle), fy = Math.sin(snake.angle);
+  const px = Math.cos(snake.angle + Math.PI / 2), py = Math.sin(snake.angle + Math.PI / 2);
+  for (const s of [-1, 1]) {
+    const ex = hx + fx * eyeOff + px * s * eyeOff;
+    const ey = hy + fy * eyeOff + py * s * eyeOff;
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ex, ey, eyeR, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(ex + fx * 1.2, ey + fy * 1.2, eyeR * 0.55, 0, Math.PI * 2); ctx.fill();
+  }
+
+  if (snake.name) {
+    const ty = hy - snake.radius - 16;
+    ctx.font = `bold ${IS_MOBILE ? 12 : 13}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    const w = ctx.measureText(snake.name).width;
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(hx - w / 2 - 6, ty - 14, w + 12, 20);
+    ctx.fillStyle = isLocal ? '#00ff88' : '#fff';
+    ctx.fillText(snake.name, hx, ty);
+    ctx.textAlign = 'left';
+  }
+}
+
+function loop(ts) {
+  const dt = Math.min(0.05, (ts - lastTime) / 1000) || 0;
+  lastTime = ts;
+
+  if (document.hidden) { requestAnimationFrame(loop); return; }
+
+  update(dt);
+  render();
+
+  const now = ts;
+  const broadcastInterval = IS_MOBILE ? 120 : 100;
+  if (now - state.lastBroadcast > broadcastInterval) {
+    state.lastBroadcast = now;
+    broadcastState();
+  }
+
+  state.lbTimer += dt;
+  if (state.lbTimer >= 0.5) { state.lbTimer = 0; updateLeaderboard(); }
+
+  requestAnimationFrame(loop);
+}
+
+/* ================================================================
+   CLASSEMENT
+   ================================================================ */
+function updateLeaderboard() {
+  const entries = [];
+  if (state.player) {
+    entries.push({ id: state.myId || '__me__', name: state.myName, score: state.player.score, me: true });
+  }
+  for (const [id, r] of state.remotes) {
+    if (antiCheat.isFlagged(id)) continue;
+    if (Date.now() - (r.lastUpdate || 0) < 5000) {
+      entries.push({ id, name: r.name, score: r.score, me: false });
+    }
+  }
+  entries.sort((a, b) => b.score - a.score);
+  lbRows.innerHTML = '';
+  entries.slice(0, IS_MOBILE ? 6 : 8).forEach((e, i) => {
+    const row = document.createElement('div');
+    row.className = 'row' + (e.me ? ' me' : '');
+    row.innerHTML = `<span class="name">${i + 1}. ${escapeHtml(e.name)}</span><span>${e.score}</span>`;
+    lbRows.appendChild(row);
+  });
+}
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+
+/* ================================================================
+   FLUX DE JEU
+   ================================================================ */
+function startGame() {
+  state.myName = (nameIn.value.trim() || 'Anonyme').slice(0, 16);
+  state.myColor = state.selectedSkin;
+
+  const spawn = findSafeSpawn();
+  const startAngle = Math.random() * Math.PI * 2;
+  state.player = new Snake(spawn.x, spawn.y, state.myColor, state.myName, true);
+  state.player.targetAngle = startAngle;
+  state.player.angle = startAngle;
+  // Corps aligné derrière la tête selon l'angle de départ
+  for (let i = 0; i < state.player.trail.length; i++) {
+    state.player.trail[i].x = spawn.x - Math.cos(startAngle) * i * state.player.spacing;
+    state.player.trail[i].y = spawn.y - Math.sin(startAngle) * i * state.player.spacing;
+  }
+  state.player.shieldUntil = Date.now() + SHIELD_MS;
+  state.camera.x = spawn.x;
+  state.camera.y = spawn.y;
+  state.score = 0;
+  showToast('🛡️ Bouclier actif');
+  state.running = true;
+  state.eatenFoods.clear();
+
+  state.mouseX = canvas.width / 2;
+  state.mouseY = canvas.height / 2;
+  state.pointerActive = false;
+
+  menu.classList.add('hidden');
+  saveStorage();
+
+  if (cl.ws && cl.ws.readyState === WebSocket.OPEN) cl.setUsername(state.myName);
+}
+
+function gameOver() {
+  if (!state.player) return;
+  state.running = false;
+
+  const finalScore = state.player.score;
+  if (finalScore > state.bestScore) {
+    state.bestScore = finalScore;
+    bestEl.textContent = state.bestScore;
+  }
+
+  let unlockedNow = [];
+  for (const skin of ALL_SKINS) {
+    if (finalScore >= skin.unlock && !state.unlockedSkins.includes(skin.color)) {
+      state.unlockedSkins.push(skin.color);
+      unlockedNow.push(skin.name);
+    }
+  }
+  saveStorage();
+  renderSkins();
+
+  if (unlockedNow.length) showToast(`🎉 Skin débloqué : ${unlockedNow.join(', ')}`);
+  showToast(`☠️ Partie terminée — score : ${finalScore}`);
+
+  if (state.myId) sendGame({ t: 'dead', id: state.myId });
+
+  setTimeout(() => {
+    state.player = null;
+    menu.classList.remove('hidden');
+    updateLeaderboard();
+  }, 900);
+}
+
+function showToast(text) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = text;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2200);
+}
+
+/* ================================================================
+   UI
+   ================================================================ */
+function renderSkins() {
+  skinsEl.innerHTML = '';
+  for (const skin of ALL_SKINS) {
+    const el = document.createElement('div');
+    el.className = 'skin';
+    el.style.background = skin.color;
+    el.style.color = skin.color;
+    el.title = `${skin.name} — ${skin.unlock > 0 ? 'Score ' + skin.unlock : 'Débloqué'}`;
+    if (!state.unlockedSkins.includes(skin.color)) {
+      el.classList.add('locked');
+    } else {
+      if (state.selectedSkin === skin.color) el.classList.add('selected');
+      el.addEventListener('click', () => {
+        state.selectedSkin = skin.color;
+        renderSkins();
+        saveStorage();
+      });
+    }
+    skinsEl.appendChild(el);
+  }
+}
+
+/* ================================================================
+   INITIALISATION
+   ================================================================ */
+loadStorage();
+bestEl.textContent = state.bestScore;
+highEl.textContent = state.bestScore;
+renderSkins();
+
+hintEl.textContent = IS_MOBILE
+  ? 'Touche l\'écran pour diriger le serpent'
+  : 'Souris pour diriger · Flèches aussi disponibles';
+
+playBtn.addEventListener('click', startGame);
+nameIn.addEventListener('keydown', e => { if (e.key === 'Enter') startGame(); });
+nameIn.addEventListener('focus', () => { setTimeout(() => window.scrollTo(0, 0), 100); });
+
+cl.connect(SERVER_URL);
+
+/* Reconnexion immédiate quand l'onglet revient au premier plan ou que le réseau revient */
+function ensureConnection() {
+  if (cl.ws && cl.ws.readyState <= 1) return;
+  if (cl.reconnectTimer) { clearTimeout(cl.reconnectTimer); cl.reconnectTimer = null; }
+  cl.reconnectAttempts = 0;
+  cl.connect(SERVER_URL);
+}
+window.addEventListener('online', ensureConnection);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) ensureConnection(); });
+setInterval(() => { if (!document.hidden) ensureConnection(); }, 5000); // filet de sécurité
+
+setInterval(() => {
+  const cutoff = Date.now() - 60000;
+  for (const [id, ts] of state.eatenFoods) if (ts < cutoff) state.eatenFoods.delete(id);
+  if (foodCache.size > 2000) {
+    const keys = Array.from(foodCache.keys());
+    for (let i = 0; i < 500; i++) foodCache.delete(keys[i]);
+  }
+}, 10000);
+
+let lastTouchEnd = 0;
+document.addEventListener('touchend', e => {
+  const now = Date.now();
+  if (now - lastTouchEnd <= 300) e.preventDefault();
+  lastTouchEnd = now;
+}, { passive: false });
+
+document.addEventListener('visibilitychange', () => { lastTime = performance.now(); });
+
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
