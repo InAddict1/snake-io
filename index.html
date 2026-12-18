@@ -83,6 +83,35 @@
     overflow-y: auto; -webkit-overflow-scrolling: touch;
   }
   #menu.hidden { display: none; }
+  #menu { justify-content: flex-start; }
+  #menu h1 { margin-top: auto; }
+  #menu .panel { display: flex; flex-direction: column; align-items: center; margin-bottom: auto; width: 100%; }
+  #menu .panel.hidden { display: none; }
+  #menu button:disabled { opacity: 0.4; cursor: not-allowed; }
+  #menu button.alt { background: transparent; color: #00ff88; border: 2px solid #00ff88; margin-top: 12px; }
+  #menu button.btn2 { padding: 12px 22px; font-size: 15px; min-width: 0; letter-spacing: 0.5px; }
+  #menu button.ghost { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,0.3); margin-top: 14px; }
+  #menu button.btn2.hidden { display: none; }
+  #menu .row2 { display: flex; gap: 8px; align-items: flex-start; justify-content: center; width: min(360px, 92vw); }
+  #menu .row2 input { margin-bottom: 10px; flex: 1; min-width: 0; width: auto; padding: 12px 14px; font-size: 16px; }
+  #menu .row2 button { margin-top: 0; height: 49px; }
+  #menu .online { font-size: 13px; opacity: 0.85; margin-bottom: 14px; }
+  #menu .roomlist {
+    width: min(360px, 92vw); max-height: 30vh; overflow-y: auto; margin: 4px 0 6px;
+    border: 1px solid rgba(0,255,136,0.25); border-radius: 10px; background: rgba(0,0,0,0.35);
+    -webkit-overflow-scrolling: touch;
+  }
+  #menu .roomitem {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 10px 14px; cursor: pointer; font-size: 14px; border-bottom: 1px solid rgba(255,255,255,0.06);
+  }
+  #menu .roomitem:last-child { border-bottom: none; }
+  #menu .roomitem:active { background: rgba(0,255,136,0.12); }
+  #menu .roomitem .rname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #menu .roomitem .disc { opacity: 0.5; font-size: 12px; margin-left: 2px; }
+  #menu .roomitem .cnt { color: #00ff88; font-weight: bold; white-space: nowrap; }
+  #menu .roomlist .empty { padding: 14px; opacity: 0.55; font-size: 13px; text-align: center; }
+  #menu .lobbymsg { min-height: 18px; font-size: 13px; color: #ffcc55; text-align: center; margin-top: 4px; }
   #menu h1 {
     font-size: clamp(32px, 9vw, 64px); margin: 0 0 6px;
     color: #00ff88; text-shadow: 0 0 20px rgba(0,255,136,0.5);
@@ -181,12 +210,32 @@
 
 <div id="menu">
   <h1>SNAKE.IO</h1>
-  <div class="subtitle">Multijoueur · CloudLink · room <b>vn_snakeio</b></div>
-  <input id="nameInput" placeholder="Ton pseudo…" maxlength="16" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
-  <div class="skins" id="skins"></div>
-  <button id="playBtn">JOUER</button>
-  <div class="stats">Meilleur score : <span class="num" id="bestScore">0</span></div>
-  <div class="hint" id="hint">Touche l'écran pour diriger le serpent</div>
+  <div class="subtitle">Solo contre des bots · Multijoueur CloudLink</div>
+
+  <div id="mainPanel" class="panel">
+    <input id="nameInput" placeholder="Ton pseudo…" maxlength="16" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+    <div class="skins" id="skins"></div>
+    <button id="soloBtn">SOLO</button>
+    <button id="multiBtn" class="alt" disabled>MULTIJOUEUR · connexion…</button>
+    <button id="replayBtn" class="btn2 ghost hidden">↻ REJOUER</button>
+    <div class="stats">Meilleur score : <span class="num" id="bestScore">0</span></div>
+    <div class="hint" id="hint">Touche l'écran pour diriger le serpent</div>
+  </div>
+
+  <div id="lobbyPanel" class="panel hidden">
+    <div class="online">🟢 <span id="onlineCount">0</span> joueur(s) en ligne</div>
+    <div class="row2">
+      <input id="roomNameInput" placeholder="Nom de ta room…" maxlength="20" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+      <button id="createBtn" class="btn2">CRÉER</button>
+    </div>
+    <div class="row2">
+      <input id="roomCodeInput" placeholder="Rejoindre : nom#1234" maxlength="26" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+      <button id="joinBtn" class="btn2">REJOINDRE</button>
+    </div>
+    <div class="roomlist" id="roomList"></div>
+    <div class="lobbymsg" id="lobbyMsg"></div>
+    <button id="backBtn" class="btn2 ghost">← RETOUR</button>
+  </div>
 </div>
 
 <script>
@@ -219,6 +268,10 @@ class CloudLinkClient {
     this.roomLinked = false;
     this.pendingRoom = null;
     this.onRoomLink = null;
+    this.currentRooms = [];   // rooms réellement liées côté serveur
+    this.desiredRooms = [];   // rooms voulues par le jeu
+    this.roomBusy = false;    // un link/unlink est en cours
+    this.roomTimer = null;    // watchdog / retry
 
     // Ré-identification automatique (nécessaire après chaque reconnexion)
     this.nameProvider = null;
@@ -269,8 +322,7 @@ class CloudLinkClient {
       this.handshakeDone = false;
       this.usernameAccepted = false;
       this.identSent = false;
-      this.roomLinked = false;
-      this.pendingRoom = null;
+      this.resetRooms();
       this.setStatus('Déconnecté', false);
       if (wasConnected) this.onDisconnect?.();
       this.scheduleReconnect();
@@ -318,14 +370,28 @@ class CloudLinkClient {
           }
         }
         else if (packet.listener === 'link') {
-          const room = this.pendingRoom;
+          const rooms = this.pendingRoom;
           this.pendingRoom = null;
+          this.roomBusy = false;
+          if (this.roomTimer) { clearTimeout(this.roomTimer); this.roomTimer = null; }
           if (code.includes('I:100')) {
             this.roomLinked = true;
-            this.onRoomLink?.(true, room);
+            this.currentRooms = rooms || [];
+            this.onRoomLink?.(true, this.currentRooms);
+            this.syncRooms(); // la demande a pu changer pendant le link
           } else {
-            this.onRoomLink?.(false, room, code);
+            this.onRoomLink?.(false, rooms, code);
+            this.roomTimer = setTimeout(() => { this.roomTimer = null; this.syncRooms(); }, 2000);
           }
+        }
+        else if (packet.listener === 'unlink') {
+          this.roomBusy = false;
+          if (this.roomTimer) { clearTimeout(this.roomTimer); this.roomTimer = null; }
+          // Réussi, ou "pas lié" : dans les deux cas on est dans la room par défaut
+          this.roomLinked = false;
+          this.currentRooms = [];
+          this.onRoomLink?.(false, [], 'unlinked');
+          this.syncRooms();
         }
         break;
       }
@@ -361,21 +427,51 @@ class CloudLinkClient {
     if (!this.usernameAccepted && !this.identSent) this.username = name;
   }
 
-  joinRoom(roomName) {
-    if (!this.connected) return false;
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
-    if (this.roomLinked) return true;
-    this.pendingRoom = roomName;
-    this.send('link', [roomName], { listener: 'link' });
-    return true;
+  /* ---------- Gestion des rooms (protocole CL4 : link / unlink) ----------
+     Le client de référence refuse de relinker tant qu'on est déjà lié : pour changer
+     de rooms on fait donc unlink → (réponse) → link. */
+  resetRooms() {
+    this.roomLinked = false;
+    this.pendingRoom = null;
+    this.currentRooms = [];
+    this.roomBusy = false;
+    if (this.roomTimer) { clearTimeout(this.roomTimer); this.roomTimer = null; }
+  }
+
+  hasRoom(name) { return this.connected && this.roomLinked && this.currentRooms.includes(name); }
+
+  setRooms(list) {
+    this.desiredRooms = Array.from(new Set(list));
+    this.syncRooms();
+  }
+
+  syncRooms() {
+    if (!this.connected || this.roomBusy) return;
+    if (this.roomTimer) return; // un retry est déjà planifié
+    const want = this.desiredRooms, have = this.currentRooms;
+    const same = want.length === have.length && want.every(r => have.includes(r));
+    if (same) return;
+
+    this.roomBusy = true;
+    // Garde-fou : si le serveur ne répond pas, on débloque la machine à états
+    this.roomTimer = setTimeout(() => { this.roomTimer = null; this.roomBusy = false; this.syncRooms(); }, 6000);
+
+    if (this.roomLinked) {
+      this.send('unlink', '', { listener: 'unlink' });
+    } else if (want.length) {
+      this.pendingRoom = want.slice();
+      this.send('link', want.length === 1 ? want[0] : want, { listener: 'link' });
+    } else {
+      this.roomBusy = false;
+      clearTimeout(this.roomTimer); this.roomTimer = null;
+    }
   }
 
   disconnect() {
     this.reconnectUrl = null;
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
     if (this.ws) { try { this.ws.close(1000, 'bye'); } catch {} this.ws = null; }
-    this.roomLinked = false;
-    this.pendingRoom = null;
+    this.resetRooms();
   }
 }
 
@@ -390,7 +486,19 @@ const highEl   = document.getElementById('highscore');
 const bestEl   = document.getElementById('bestScore');
 const menu     = document.getElementById('menu');
 const nameIn   = document.getElementById('nameInput');
-const playBtn  = document.getElementById('playBtn');
+const mainPanel  = document.getElementById('mainPanel');
+const lobbyPanel = document.getElementById('lobbyPanel');
+const soloBtn    = document.getElementById('soloBtn');
+const multiBtn   = document.getElementById('multiBtn');
+const replayBtn  = document.getElementById('replayBtn');
+const createBtn  = document.getElementById('createBtn');
+const joinBtn    = document.getElementById('joinBtn');
+const backBtn    = document.getElementById('backBtn');
+const roomNameIn = document.getElementById('roomNameInput');
+const roomCodeIn = document.getElementById('roomCodeInput');
+const roomListEl = document.getElementById('roomList');
+const onlineEl   = document.getElementById('onlineCount');
+const lobbyMsgEl = document.getElementById('lobbyMsg');
 const skinsEl  = document.getElementById('skins');
 const lbRows   = document.getElementById('lb-rows');
 const statusEl = document.getElementById('status');
@@ -400,7 +508,6 @@ const acBadge  = document.getElementById('anticheat-badge');
 const roomBadge = document.getElementById('room-badge');
 
 const SERVER_URL = 'wss://cl.mikedev101.cc/';
-const ROOM_NAME  = 'vn_snakeio';
 
 /* ---------- Skins ---------- */
 const ALL_SKINS = [
@@ -429,6 +536,16 @@ const state = {
   score: 0, bestScore: 0,
   unlockedSkins: [], selectedSkin: '#00ff88',
   lbTimer: 0, lastBroadcast: 0,
+  life: 0,                     // numéro de partie (change à chaque respawn)
+  mode: '',                    // 'solo' | 'multi'
+  room: '',                    // nom complet de la room (vn_snakeio:nom#XXXX), '' en solo
+  joining: false, joinTimer: null,
+  lastMode: '', lastRoom: '',
+  bots: [],
+  leader: null,                // serpent en tête du classement (porte la couronne)
+  loot: new Map(),             // butin laissé par les serpents morts : id -> orbe
+  lastSeq: new Map(),          // id -> dernier numéro de séquence reçu
+  foodsAnswered: new Map(),    // id -> dernière réponse 'foods' vue
   effects: { shadowBlur: IS_MOBILE ? 6 : 14, glowFood: !IS_MOBILE },
 };
 
@@ -533,7 +650,7 @@ function generateFoodsForCell(cx, cy) {
     const fx = i * cell + (h2 % cell);
     const fy = j * cell + ((h2 >> 8) % cell);
     const color = FOOD_COLORS[(h2 >> 16) % FOOD_COLORS.length];
-    const value = 1 + ((h2 >> 20) % 3);
+    const value = 1;   // nourriture ordinaire : 1 pt (le butin vaut 2)
     foods.push({ id: `${i},${j},${k}`, x: fx, y: fy, color, value });
   }
   return foods;
@@ -561,6 +678,60 @@ function getFoodInArea(cx, cy, radius) {
     }
   }
   return result;
+}
+
+/* ================================================================
+   BUTIN : un serpent qui meurt laisse sa traînée en orbes de sa couleur (2 pts chacun)
+   ================================================================ */
+const LOOT_VALUE = 2;
+const LOOT_TTL   = 90000;
+const LOOT_MAX   = 1500;
+
+// Points de butin le long du corps (échantillonnés + léger décalage aléatoire), au plus ~80
+function lootPointsFromTrail(trail) {
+  const n = trail.length;
+  const stride = Math.max(3, Math.ceil(n / 80));
+  const pts = [];
+  for (let i = 0; i < n; i += stride) {
+    pts.push([
+      Math.round(trail[i].x + (Math.random() - 0.5) * 8),
+      Math.round(trail[i].y + (Math.random() - 0.5) * 8),
+    ]);
+  }
+  return pts;
+}
+
+function safeColor(c) { return /^#[0-9a-fA-F]{3,8}$/.test(String(c)) ? String(c) : '#ffffff'; }
+
+// baseId identique chez tous les clients (numéro de séquence de la mort) -> mêmes ids partout
+function addLoot(pts, color, baseId, age) {
+  if (!Array.isArray(pts)) return;
+  const now = Date.now();
+  const col = safeColor(color);
+  for (let i = 0; i < pts.length && i < 100; i++) {
+    const p = pts[i];
+    if (!Array.isArray(p)) continue;
+    const x = Number(p[0]), y = Number(p[1]);
+    if (!isFinite(x) || !isFinite(y) || Math.abs(x) > WORLD_HALF + 100 || Math.abs(y) > WORLD_HALF + 100) continue;
+    const id = `L${baseId}_${i}`;
+    if (state.loot.has(id) || state.eatenFoods.has(id)) continue;
+    state.loot.set(id, { id, x, y, color: col, value: LOOT_VALUE, loot: true, born: now - (age || 0) });
+  }
+  while (state.loot.size > LOOT_MAX) state.loot.delete(state.loot.keys().next().value); // les plus anciens d'abord
+}
+
+function getLootInArea(cx, cy, radius) {
+  const out = [];
+  for (const l of state.loot.values()) {
+    if (Math.abs(l.x - cx) <= radius && Math.abs(l.y - cy) <= radius) out.push(l);
+  }
+  return out;
+}
+function getPickupsInArea(cx, cy, radius) {
+  return getFoodInArea(cx, cy, radius).concat(getLootInArea(cx, cy, radius));
+}
+function findPickupById(id) {
+  return String(id).startsWith('L') ? (state.loot.get(String(id)) || null) : findFoodById(id);
 }
 
 function findFoodById(id) {
@@ -764,27 +935,92 @@ function updateAntiCheatBadge() {
    ================================================================ */
 const cl = new CloudLinkClient();
 
-/* Envoi isolé : uniquement une fois la room vn_snakeio liée, et chaque
-   message est marqué avec le nom de la room (filtré à la réception). */
-function sendGame(payload) {
-  if (!cl.connected || !cl.roomLinked) return false;
-  return cl.send('gmsg', { ...payload, r: ROOM_NAME });
+/* ================================================================
+   ROOMS : namespace + discriminant, lobby de découverte
+   ================================================================ */
+const NS    = 'vn_snakeio:';   // namespace de sécurité, invisible pour le joueur
+const LOBBY = NS + 'rooms';    // room de découverte : liste des rooms + joueurs en ligne
+
+function sanitizeRoomName(s) {
+  return String(s || '').normalize('NFKC')
+    .replace(/[^\p{L}\p{N} _-]/gu, '')   // pas de ':' ni '#' : réservés au namespace/discriminant
+    .replace(/\s+/g, ' ').trim().slice(0, 20);
 }
+function randomDisc() { return String(Math.floor(Math.random() * 10000)).padStart(4, '0'); }
+function fullRoom(name, disc) { return `${NS}${name}#${disc}`; }
+function displayRoom(full) { return String(full).startsWith(NS) ? String(full).slice(NS.length) : String(full); }
+// "Mon salon#0042" -> { name, disc } | null
+function parseRoomInput(raw) {
+  const m = String(raw || '').trim().match(/^(.*?)\s*#\s*(\d{4})$/);
+  if (!m) return null;
+  const name = sanitizeRoomName(m[1]);
+  return name ? { name, disc: m[2] } : null;
+}
+
+/* Présence : chaque client annonce toutes les 3 s dans le lobby dans quelle room il est
+   ('' = solo / menu). On en déduit la liste des rooms et le nombre de joueurs en ligne. */
+const lobby = { seen: new Map() };   // id -> { room, t }
+const PRESENCE_TTL = 9000;
+
+function lobbyStats() {
+  const now = Date.now();
+  for (const [id, e] of lobby.seen) if (now - e.t > PRESENCE_TTL) lobby.seen.delete(id);
+  const rooms = new Map();
+  for (const e of lobby.seen.values()) {
+    if (e.room) rooms.set(e.room, (rooms.get(e.room) || 0) + 1);
+  }
+  return { online: lobby.seen.size, rooms };
+}
+
+function sendLobby(payload) {
+  if (!cl.hasRoom(LOBBY)) return false;
+  return cl.send('gmsg', { ...payload, r: LOBBY, rooms: [LOBBY] });
+}
+function announcePresence() {
+  if (!state.myId || !cl.hasRoom(LOBBY)) return;
+  lobby.seen.set(state.myId, { room: state.room || '', t: Date.now() });
+  sendLobby({ t: 'pres', id: state.myId, room: state.room || '' });
+  renderLobby();
+}
+function handleLobbyMsg(msg) {
+  if (msg.t === 'pres' && msg.id && msg.id !== state.myId) {
+    const room = String(msg.room || '');
+    if (room && (!room.startsWith(NS) || room.length > 80)) return;
+    lobby.seen.set(String(msg.id), { room, t: Date.now() });
+    renderLobby();
+  }
+}
+
+/* Envoi isolé : la room de jeu est celle choisie par le joueur ; chaque message est marqué
+   (r) et ciblé (rooms), et filtré à la réception. */
+function sendGame(payload) {
+  if (!state.room || !cl.hasRoom(state.room)) return false;
+  return cl.send('gmsg', { ...payload, r: state.room, rooms: [state.room] });
+}
+
+function desiredRooms() { return state.room ? [state.room, LOBBY] : [LOBBY]; }
+
+function networkReady() { return cl.connected && cl.hasRoom(LOBBY); }
 
 function updateStatusText() {
   let text = 'Connexion…';
   let online = false;
-  if (cl.connected && cl.roomLinked) {
+  if (cl.connected && !cl.hasRoom(LOBBY)) {
+    text = 'Connexion au lobby…';
+  } else if (cl.connected && state.room && !cl.hasRoom(state.room)) {
+    text = 'Connexion à la room…';
+  } else if (cl.connected) {
     text = 'Connecté';
     online = true;
-  } else if (cl.connected) {
-    text = 'Connexion à la room…';
   } else if (cl.handshakeDone) {
     text = 'Identification…';
   }
   statusTx.textContent = text;
   statusEl.classList.toggle('online', online);
-  roomBadge.classList.toggle('hidden', !(cl.connected && cl.roomLinked));
+  const inRoom = !!state.room && cl.hasRoom(state.room);
+  roomBadge.textContent = inRoom ? displayRoom(state.room) : '';
+  roomBadge.classList.toggle('hidden', !inRoom);
+  updateMenuState();
 }
 
 cl.onStatus = () => updateStatusText();
@@ -794,16 +1030,16 @@ cl.onConnect = () => {
   state.myName = cl.username || state.myName;
   antiCheat.setMyId(state.myId);
   updateStatusText();
-
-  // Rejoindre la room isolée vn_snakeio
-  cl.joinRoom(ROOM_NAME);
+  cl.setRooms(desiredRooms());   // lobby (+ room de jeu si on y était : reprise automatique)
 };
 
 cl.onDisconnect = () => {
   state.myId = '';
   state.remotes.clear(); // les autres joueurs seront ré-annoncés après reconnexion
+  lobby.seen.clear();
   updateStatusText();
-  showToast('⚠️ Connexion perdue — reconnexion…');
+  renderLobby();
+  if (state.mode === 'multi') showToast('⚠️ Connexion perdue — reconnexion…');
 };
 
 cl.nameProvider = () => {
@@ -814,16 +1050,24 @@ cl.nameProvider = () => {
 
 cl.onUlist = () => {};
 
-cl.onRoomLink = (ok, room, code) => {
-  if (ok) {
-    console.log(`[CloudLink] Room "${room}" rejointe`);
+cl.onRoomLink = (ok, rooms, code) => {
+  if (!ok) {
+    if (code !== 'unlinked') console.warn(`[CloudLink] Échec link ${JSON.stringify(rooms)} : ${code}`);
     updateStatusText();
-  } else {
-    console.warn(`[CloudLink] Échec link room "${room}" : ${code}`);
-    updateStatusText();
-    setTimeout(() => {
-      if (cl.connected && !cl.roomLinked) cl.joinRoom(ROOM_NAME);
-    }, 2000);
+    return;
+  }
+  console.log('[CloudLink] Rooms liées :', cl.currentRooms);
+  updateStatusText();
+  if (cl.hasRoom(LOBBY)) announcePresence();
+  if (state.room && cl.hasRoom(state.room)) {
+    // On demande l'état du monde (positions + nourritures déjà mangées)
+    if (state.myId) sendGame({ t: 'hello', id: state.myId });
+    if (state.running) broadcastState(true);
+    if (state.joining) {            // attente de connexion terminée : on peut lancer la partie
+      state.joining = false;
+      if (state.joinTimer) { clearTimeout(state.joinTimer); state.joinTimer = null; }
+      startGame('multi');
+    }
   }
 };
 
@@ -833,7 +1077,8 @@ cl.onGmsg = (val) => {
     try { msg = JSON.parse(msg); } catch { return; }
   }
   if (!msg || !msg.t) return;
-  if (msg.r !== ROOM_NAME) return; // ignore tout ce qui ne vient pas de la room du jeu
+  if (msg.r === LOBBY) { handleLobbyMsg(msg); return; }
+  if (!state.room || msg.r !== state.room) return; // ignore tout ce qui ne vient pas de NOTRE room
 
   if (msg.t === 'cheat') {
     antiCheat.receiveReport(msg);
@@ -889,7 +1134,7 @@ cl.onGmsg = (val) => {
     }
     case 'eat': {
       if (msg.id && msg.id !== state.myId && msg.x !== undefined && msg.y !== undefined) {
-        const food = findFoodById(msg.f);
+        const food = findPickupById(msg.f);
         if (food) {
           const dist = Math.hypot(food.x - msg.x, food.y - msg.y);
           if (dist > 100) {
@@ -899,13 +1144,17 @@ cl.onGmsg = (val) => {
         }
       }
       state.eatenFoods.set(msg.f, Date.now());
+      state.loot.delete(String(msg.f));
       break;
     }
     case 'dead':
       if (msg.id) {
         // Tombstone : les 'state' encore en transit (q <= q de la mort) sont ignorés
         const dq = Number(msg.q) || 0;
-        if (dq > (state.lastSeq.get(msg.id) || 0)) state.lastSeq.set(msg.id, dq);
+        const known = state.lastSeq.get(msg.id) || 0;
+        if (Array.isArray(msg.lt)) addLoot(msg.lt.slice(0, 100), msg.c, dq || ('x' + msg.id));
+        if (dq && dq < known) break; // 'dead' en retard : le joueur a déjà rejoué depuis
+        if (dq > known) state.lastSeq.set(msg.id, dq);
         state.remotes.delete(msg.id);
         antiCheat.resetPlayer(msg.id);
       }
@@ -916,7 +1165,7 @@ cl.onGmsg = (val) => {
     case 'hello': {
       if (!msg.id || msg.id === state.myId) return;
       if (state.player && state.running) broadcastState(true);
-      if (state.eatenFoods.size) {
+      if (state.eatenFoods.size || state.loot.size) {
         const delay = 50 + Math.random() * 350;
         const to = msg.id;
         setTimeout(() => {
@@ -928,7 +1177,12 @@ cl.onGmsg = (val) => {
             if (age < 30000) list.push([fid, age]);
             if (list.length >= 400) break;
           }
-          if (list.length) sendGame({ t: 'foods', id: state.myId, to, l: list });
+          const lo = [];
+          for (const l of state.loot.values()) {
+            lo.push([l.id, l.x, l.y, l.color, now - l.born]);
+            if (lo.length >= 300) break;
+          }
+          if (list.length || lo.length) sendGame({ t: 'foods', id: state.myId, to, l: list, lo });
         }, delay);
       }
       break;
@@ -943,6 +1197,16 @@ cl.onGmsg = (val) => {
         const have = state.eatenFoods.get(e[0]);
         const ts = now - (Number(e[1]) || 0);
         if (!have || ts > have) state.eatenFoods.set(String(e[0]), ts);
+        state.loot.delete(String(e[0]));
+      }
+      if (Array.isArray(msg.lo)) {
+        for (const e of msg.lo.slice(0, 300)) {
+          if (!Array.isArray(e) || !/^L[\w-]+_\d+$/.test(String(e[0]))) continue;
+          if (state.eatenFoods.has(String(e[0])) || state.loot.has(String(e[0]))) continue;
+          const x = Number(e[1]), y = Number(e[2]);
+          if (!isFinite(x) || !isFinite(y)) continue;
+          state.loot.set(String(e[0]), { id: String(e[0]), x, y, color: safeColor(e[3]), value: LOOT_VALUE, loot: true, born: now - (Number(e[4]) || 0) });
+        }
       }
       break;
     }
@@ -1065,9 +1329,11 @@ function findSafeSpawn() {
   const others = [];
   for (const [id, r] of state.remotes) {
     if (antiCheat.isFlagged(id)) continue;
-    if (now - (r.lastUpdate || 0) > 5000) continue;
+    if (now - (r.lastUpdate || 0) > REMOTE_TIMEOUT_MS) continue;
     others.push(r);
   }
+  for (const b of state.bots) if (!b.dead) others.push(b);
+  if (state.player && state.running) others.push(state.player);
   const minDistTo = (x, y) => {
     let best = Infinity;
     for (const r of others) {
@@ -1127,12 +1393,13 @@ function update(dt) {
   state.camera.y = head.y;
 
   const viewR = Math.hypot(canvas.width, canvas.height) / 2 + 150;
-  const foods = getFoodInArea(head.x, head.y, viewR);
+  const foods = getPickupsInArea(head.x, head.y, viewR);
   state.currentFoods = foods;
 
   for (const f of foods) {
     if (Math.hypot(f.x - head.x, f.y - head.y) < player.radius + 7) {
       state.eatenFoods.set(f.id, Date.now());
+      if (f.loot) state.loot.delete(f.id);
       player.grow(f.value);
       if (state.myId) {
         sendGame({
@@ -1148,9 +1415,23 @@ function update(dt) {
 
   /* Auto-collision désactivée : le serpent passe par-dessus sa queue */
 
+  // Collision avec les bots (solo)
+  if (!isShielded(player)) {
+    for (const b of state.bots) {
+      if (b.dead || isShielded(b)) continue;
+      for (let i = 2; i < b.trail.length; i += 2) {
+        const seg = b.trail[i];
+        if (Math.hypot(seg.x - head.x, seg.y - head.y) < player.radius + b.radius * 0.8) {
+          return gameOver();
+        }
+      }
+    }
+  }
+  if (state.bots.length) updateBots(dt);
+
   for (const [id, r] of state.remotes) {
     if (antiCheat.isFlagged(id)) continue;
-    if (Date.now() - (r.lastUpdate || 0) > 5000) {
+    if (Date.now() - (r.lastUpdate || 0) > REMOTE_TIMEOUT_MS) {
       state.remotes.delete(id);
       continue;
     }
@@ -1164,57 +1445,74 @@ function update(dt) {
     }
   }
 
-  /* Lissage des joueurs distants : interpolation vers le dernier snapshot
-     + extrapolation (dead reckoning) selon la direction de la tête. */
-  const smooth = 1 - Math.exp(-dt * 14);
-  for (const [id, r] of state.remotes) {
-    if (antiCheat.isFlagged(id) || !r.net || !r.net.length) continue;
-
-    const elapsed = Math.min(0.25, (performance.now() - r.netTime) / 1000);
-    const ang = r.netAngle !== undefined ? r.netAngle : r.angle;
-    const ex = Math.cos(ang) * r.speed * elapsed;
-    const ey = Math.sin(ang) * r.speed * elapsed;
-    const net = r.net;
-
-    // Ajuster la longueur de la trail affichée à celle du snapshot
-    while (r.trail.length < net.length) {
-      const t = r.trail[r.trail.length - 1] || net[0];
-      r.trail.push({ x: t.x, y: t.y });
-    }
-    if (r.trail.length > net.length) r.trail.length = net.length;
-
-    // Téléportation si l'écart est énorme (respawn, lag important)
-    const h0 = r.trail[0];
-    if (r.snap || Math.hypot(h0.x - (net[0].x + ex), h0.y - (net[0].y + ey)) > 400) {
-      r.snap = false;
-      for (let i = 0; i < net.length; i++) {
-        r.trail[i].x = net[i].x + ex; r.trail[i].y = net[i].y + ey;
-      }
-    } else {
-      for (let i = 0; i < net.length; i++) {
-        const p = r.trail[i];
-        p.x += (net[i].x + ex - p.x) * smooth;
-        p.y += (net[i].y + ey - p.y) * smooth;
-      }
-    }
-
-    // Angle affiché dérivé de la trail lissée
-    if (r.trail.length >= 2) {
-      const target = Math.atan2(r.trail[0].y - r.trail[1].y, r.trail[0].x - r.trail[1].x);
-      let da = target - r.angle;
-      while (da >  Math.PI) da -= Math.PI * 2;
-      while (da < -Math.PI) da += Math.PI * 2;
-      r.angle += da * smooth;
-    }
-  }
-
   state.score = player.score;
   scoreEl.textContent  = player.score;
   lengthEl.textContent = player.segmentCount;
   highEl.textContent   = state.bestScore;
 }
 
+/* ================================================================
+   JOUEURS DISTANTS : lissage + prédiction (tourne même quand on est dans le menu)
+   ================================================================ */
+const REMOTE_TIMEOUT_MS = 3000;
+
+function updateRemotes(dt) {
+  const smooth = 1 - Math.exp(-dt * 14);
+  const now = Date.now();
+  for (const [id, r] of state.remotes) {
+    if (now - (r.lastUpdate || 0) > REMOTE_TIMEOUT_MS) { state.remotes.delete(id); continue; }
+    if (antiCheat.isFlagged(id) || !r.net || r.net.length < 2) continue;
+
+    // Prédiction : on avance la tête du temps écoulé depuis le dernier paquet,
+    // puis le corps la suit (même algorithme que le serpent local) au lieu de translater tout le serpent.
+    const elapsed = Math.min(0.3, (performance.now() - r.netTime) / 1000);
+    const net = r.net;
+    const target = new Array(net.length);
+    for (let i = 0; i < net.length; i++) target[i] = { x: net[i].x, y: net[i].y };
+    const ang = r.netAngle !== undefined ? r.netAngle : r.angle;
+    target[0].x += Math.cos(ang) * r.speed * elapsed;
+    target[0].y += Math.sin(ang) * r.speed * elapsed;
+    for (let i = 1; i < target.length; i++) {
+      const a = target[i - 1], b = target[i];
+      const ddx = a.x - b.x, ddy = a.y - b.y;
+      const d = Math.hypot(ddx, ddy);
+      if (d > r.spacing) {
+        const k = (d - r.spacing) / d;
+        b.x += ddx * k; b.y += ddy * k;
+      }
+    }
+
+    // Ajuster la longueur de la trail affichée
+    while (r.trail.length < target.length) {
+      const t = r.trail[r.trail.length - 1] || target[0];
+      r.trail.push({ x: t.x, y: t.y });
+    }
+    if (r.trail.length > target.length) r.trail.length = target.length;
+
+    // Snap si téléportation / nouvelle partie / gros écart ; sinon interpolation
+    const h0 = r.trail[0];
+    if (r.snap || Math.hypot(h0.x - target[0].x, h0.y - target[0].y) > 300) {
+      r.snap = false;
+      for (let i = 0; i < target.length; i++) { r.trail[i].x = target[i].x; r.trail[i].y = target[i].y; }
+    } else {
+      for (let i = 0; i < target.length; i++) {
+        const p = r.trail[i];
+        p.x += (target[i].x - p.x) * smooth;
+        p.y += (target[i].y - p.y) * smooth;
+      }
+    }
+
+    // Angle affiché dérivé de la trail lissée
+    const tAng = Math.atan2(r.trail[0].y - r.trail[1].y, r.trail[0].x - r.trail[1].x);
+    let da = tAng - r.angle;
+    while (da >  Math.PI) da -= Math.PI * 2;
+    while (da < -Math.PI) da += Math.PI * 2;
+    r.angle += da * smooth;
+  }
+}
+
 function render() {
+  updateLeader();
   ctx.fillStyle = '#0d0d0d';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -1258,16 +1556,30 @@ function render() {
     ctx.fillStyle = f.color;
     ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
     if (state.effects.glowFood) ctx.shadowBlur = 0;
+    if (f.loot) {              // le butin se distingue de la nourriture ordinaire
+      ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.stroke();
+    }
   }
 
   for (const [id, r] of state.remotes) {
     if (antiCheat.isFlagged(id)) continue;
-    if (Date.now() - (r.lastUpdate || 0) > 5000) continue;
+    if (Date.now() - (r.lastUpdate || 0) > REMOTE_TIMEOUT_MS) continue;
     const h = r.trail[0];
     if (!h) continue;
     const sx = h.x + offX, sy = h.y + offY;
     if (sx < -600 || sx > canvas.width + 600 || sy < -600 || sy > canvas.height + 600) continue;
     drawSnake(r, offX, offY, false);
+  }
+
+  for (const b of state.bots) {
+    if (b.dead) continue;
+    const h = b.trail[0];
+    if (!h) continue;
+    const sx = h.x + offX, sy = h.y + offY;
+    if (sx < -600 || sx > canvas.width + 600 || sy < -600 || sy > canvas.height + 600) continue;
+    b.shield = isShielded(b);
+    drawSnake(b, offX, offY, false);
   }
 
   if (state.player) drawSnake(state.player, offX, offY, true);
@@ -1355,6 +1667,63 @@ function drawSnake(snake, offX, offY, isLocal) {
     ctx.fillText(snake.name, hx, ty);
     ctx.textAlign = 'left';
   }
+
+  // Couronne au-dessus de la tête (et du pseudo) du premier du classement
+  if (snake === state.leader) {
+    drawCrown(hx, snake.name ? hy - snake.radius - 32 : hy - snake.radius - 8);
+  }
+}
+
+function drawCrown(cx, bottomY) {
+  const w = IS_MOBILE ? 24 : 28, h = w * 0.7;
+  const y = bottomY - h + Math.sin(performance.now() / 300) * 1.5; // léger balancement
+  ctx.save();
+  ctx.shadowColor = 'rgba(255,200,0,0.8)';
+  ctx.shadowBlur = 8;
+  ctx.translate(cx, y);
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, '#fff3a0');
+  grad.addColorStop(1, '#f5b800');
+  ctx.beginPath();
+  ctx.moveTo(-w / 2, h);
+  ctx.lineTo(-w / 2, h * 0.2);
+  ctx.lineTo(-w / 4, h * 0.6);
+  ctx.lineTo(0, 0);
+  ctx.lineTo(w / 4, h * 0.6);
+  ctx.lineTo(w / 2, h * 0.2);
+  ctx.lineTo(w / 2, h);
+  ctx.closePath();
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#a87400';
+  ctx.stroke();
+  // petites gemmes sur les pointes
+  ctx.fillStyle = '#ff4466';
+  for (const [px, py] of [[-w / 2, h * 0.2], [0, 0], [w / 2, h * 0.2]]) {
+    ctx.beginPath(); ctx.arc(px, py, 2.2, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+// Premier du classement parmi les serpents visibles (joueur, autres joueurs, bots)
+function updateLeader() {
+  const cands = [];
+  if (state.player) cands.push(state.player);
+  const now = Date.now();
+  for (const [id, r] of state.remotes) {
+    if (antiCheat.isFlagged(id)) continue;
+    if (now - (r.lastUpdate || 0) < REMOTE_TIMEOUT_MS) cands.push(r);
+  }
+  for (const b of state.bots) if (!b.dead) cands.push(b);
+
+  let best = null;
+  for (const c of cands) if (!best || c.score > best.score) best = c;
+  const cur = state.leader;
+  // Hystérésis : en cas d'égalité, la couronne reste à son porteur (pas de clignotement)
+  if (cur && cands.includes(cur) && best && cur.score >= best.score) best = cur;
+  state.leader = best && best.score > 0 ? best : null;
 }
 
 function loop(ts) {
@@ -1364,6 +1733,7 @@ function loop(ts) {
   if (document.hidden) { requestAnimationFrame(loop); return; }
 
   update(dt);
+  updateRemotes(dt);
   render();
 
   const now = ts;
@@ -1389,9 +1759,12 @@ function updateLeaderboard() {
   }
   for (const [id, r] of state.remotes) {
     if (antiCheat.isFlagged(id)) continue;
-    if (Date.now() - (r.lastUpdate || 0) < 5000) {
+    if (Date.now() - (r.lastUpdate || 0) < REMOTE_TIMEOUT_MS) {
       entries.push({ id, name: r.name, score: r.score, me: false });
     }
+  }
+  for (const b of state.bots) {
+    if (!b.dead) entries.push({ id: b.name, name: b.name, score: b.score, me: false });
   }
   entries.sort((a, b) => b.score - a.score);
   lbRows.innerHTML = '';
@@ -1409,9 +1782,23 @@ function escapeHtml(s) {
 /* ================================================================
    FLUX DE JEU
    ================================================================ */
-function startGame() {
+function startGame(mode) {
+  mode = mode === 'multi' ? 'multi' : 'solo';
+  state.mode = mode;
+  state.lastMode = mode;
   state.myName = (nameIn.value.trim() || 'Anonyme').slice(0, 16);
   state.myColor = state.selectedSkin;
+
+  if (mode === 'solo') {
+    // Solo : on quitte la room de jeu éventuelle (reste dans le lobby pour compter comme "en ligne")
+    if (state.room) leaveRoom();
+    state.remotes.clear();
+    state.loot.clear();
+    state.bots = [];
+  } else {
+    state.lastRoom = state.room;
+    state.bots = [];
+  }
 
   const spawn = findSafeSpawn();
   const startAngle = Math.random() * Math.PI * 2;
@@ -1429,7 +1816,11 @@ function startGame() {
   state.score = 0;
   showToast('🛡️ Bouclier actif');
   state.running = true;
-  state.eatenFoods.clear();
+  state.life++;
+
+  if (mode === 'solo') spawnBots();
+  else broadcastState(true);
+  announcePresence();
 
   state.mouseX = canvas.width / 2;
   state.mouseY = canvas.height / 2;
@@ -1464,13 +1855,298 @@ function gameOver() {
   if (unlockedNow.length) showToast(`🎉 Skin débloqué : ${unlockedNow.join(', ')}`);
   showToast(`☠️ Partie terminée — score : ${finalScore}`);
 
-  if (state.myId) sendGame({ t: 'dead', id: state.myId });
+  // Butin : la traînée du joueur devient des orbes de sa couleur (identiques chez tous : id basé sur q)
+  const deathSeq = nextSeq();
+  const lootPts = lootPointsFromTrail(state.player.trail);
+  addLoot(lootPts, state.player.color, deathSeq);
+  if (state.mode === 'multi' && state.myId) {
+    sendGame({ t: 'dead', id: state.myId, q: deathSeq, c: state.player.color, lt: lootPts });
+  }
 
   setTimeout(() => {
     state.player = null;
+    state.bots = [];
+    showPanel('main');
     menu.classList.remove('hidden');
+    updateMenuState();
     updateLeaderboard();
   }, 900);
+}
+
+/* ================================================================
+   ROOMS : entrée / sortie, lobby (UI)
+   ================================================================ */
+function lobbyMsg(text) { lobbyMsgEl.textContent = text || ''; }
+
+function showPanel(which) {
+  mainPanel.classList.toggle('hidden', which !== 'main');
+  lobbyPanel.classList.toggle('hidden', which !== 'lobby');
+  if (which === 'lobby') { lobbyMsg(''); renderLobby(); announcePresence(); }
+}
+
+function leaveRoom() {
+  state.room = '';
+  state.joining = false;
+  if (state.joinTimer) { clearTimeout(state.joinTimer); state.joinTimer = null; }
+  state.remotes.clear();
+  state.lastSeq.clear();
+  state.loot.clear();
+  cl.setRooms(desiredRooms());
+  announcePresence();
+  updateStatusText();
+}
+
+function enterRoom(full) {
+  if (!networkReady()) { lobbyMsg('Connexion au serveur en cours…'); return; }
+  state.myName = (nameIn.value.trim() || 'Anonyme').slice(0, 16);
+  if (state.room !== full) {
+    state.loot.clear();
+    state.remotes.clear();
+    state.lastSeq.clear();
+    state.room = full;
+  }
+  if (cl.hasRoom(full)) { startGame('multi'); return; }
+
+  state.joining = true;
+  lobbyMsg(`Connexion à « ${displayRoom(full)} »…`);
+  cl.setRooms(desiredRooms());
+  updateStatusText();
+  if (state.joinTimer) clearTimeout(state.joinTimer);
+  state.joinTimer = setTimeout(() => {
+    state.joinTimer = null;
+    if (!state.joining) return;
+    state.joining = false;
+    state.room = '';
+    cl.setRooms(desiredRooms());
+    lobbyMsg('Impossible de rejoindre la room (délai dépassé).');
+    updateStatusText();
+  }, 10000);
+}
+
+function createRoom() {
+  if (!networkReady()) { lobbyMsg('Connexion au serveur en cours…'); return; }
+  const name = sanitizeRoomName(roomNameIn.value);
+  if (!name) { lobbyMsg('Donne un nom à ta room.'); return; }
+  const { rooms } = lobbyStats();
+  let full, tries = 0;
+  do { full = fullRoom(name, randomDisc()); } while (rooms.has(full) && ++tries < 50);
+  roomNameIn.value = '';
+  enterRoom(full);
+}
+
+function joinByCode() {
+  if (!networkReady()) { lobbyMsg('Connexion au serveur en cours…'); return; }
+  const p = parseRoomInput(roomCodeIn.value);
+  if (!p) { lobbyMsg('Format attendu : nom#1234 (ou touche une room dans la liste).'); return; }
+  roomCodeIn.value = '';
+  enterRoom(fullRoom(p.name, p.disc));
+}
+
+function renderLobby() {
+  const { online, rooms } = lobbyStats();
+  onlineEl.textContent = Math.max(online, networkReady() ? 1 : 0);
+  if (lobbyPanel.classList.contains('hidden')) return;
+
+  const ready = networkReady();
+  createBtn.disabled = joinBtn.disabled = !ready || state.joining;
+  if (!ready && !state.joining) lobbyMsg('Connexion au serveur en cours…');
+  else if (lobbyMsgEl.textContent === 'Connexion au serveur en cours…') lobbyMsg('');
+
+  roomListEl.innerHTML = '';
+  const arr = [...rooms].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]));
+  if (!arr.length) {
+    const d = document.createElement('div');
+    d.className = 'empty';
+    d.textContent = 'Aucune room pour le moment — crée la première !';
+    roomListEl.appendChild(d);
+    return;
+  }
+  for (const [full, count] of arr) {
+    const label = displayRoom(full);
+    const i = label.lastIndexOf('#');
+    const row = document.createElement('div');
+    row.className = 'roomitem';
+    row.innerHTML = `<span class="rname">${escapeHtml(label.slice(0, i))}<span class="disc">${escapeHtml(label.slice(i))}</span></span><span class="cnt">👥 ${count}</span>`;
+    row.addEventListener('click', () => enterRoom(full));
+    roomListEl.appendChild(row);
+  }
+}
+
+function updateMenuState() {
+  const ready = networkReady();
+  multiBtn.disabled = !ready;
+  multiBtn.textContent = ready ? 'MULTIJOUEUR' : 'MULTIJOUEUR · connexion…';
+
+  // Bouton "rejouer" : même mode / même room que la dernière partie
+  let label = '';
+  let canReplay = false;
+  if (state.lastMode === 'solo') { label = '↻ REJOUER (solo)'; canReplay = true; }
+  else if (state.lastMode === 'multi' && state.lastRoom) {
+    label = `↻ REJOUER (${displayRoom(state.lastRoom)})`;
+    canReplay = ready;
+  }
+  replayBtn.textContent = label;
+  replayBtn.classList.toggle('hidden', !label);
+  replayBtn.disabled = !canReplay;
+  if (!lobbyPanel.classList.contains('hidden')) renderLobby();
+}
+
+/* ================================================================
+   BOTS (mode solo)
+   ================================================================ */
+const BOT_NAMES  = ['Vipère', 'Cobra', 'Mamba', 'Anaconda', 'Python', 'Naja', 'Crotale', 'Boa', 'Taipan', 'Couleuvre', 'Basilic', 'Ouroboros'];
+const BOT_COLORS = ['#ff5555', '#5599ff', '#ffaa00', '#ff55ff', '#ffff55', '#ff8800', '#ffffff', '#ff0088', '#00ffcc', '#aa66ff'];
+const BOT_COUNT  = IS_MOBILE ? 8 : 12;
+
+class Bot extends Snake {
+  constructor(name, color) {
+    super(0, 0, color, name, false);
+    this.speed = 160 + Math.random() * 30;
+    this.wander = Math.random() * Math.PI * 2;
+    this.think = Math.random() * 0.2;
+    this.dead = false;
+    this.respawnAt = 0;
+  }
+}
+
+function placeBot(b) {
+  const p = findSafeSpawn();
+  const a = Math.random() * Math.PI * 2;
+  b.segmentCount = 15;
+  b.score = 0;
+  b.trail = [];
+  for (let i = 0; i < b.segmentCount; i++) {
+    b.trail.push({ x: p.x - Math.cos(a) * i * b.spacing, y: p.y - Math.sin(a) * i * b.spacing });
+  }
+  b.angle = b.targetAngle = b.wander = a;
+  b.dead = false;
+  b.shieldUntil = Date.now() + 2500;
+}
+
+function spawnBots() {
+  state.bots = [];
+  const names = BOT_NAMES.slice().sort(() => Math.random() - 0.5);
+  for (let i = 0; i < BOT_COUNT; i++) {
+    const b = new Bot('🤖 ' + names[i % names.length], BOT_COLORS[i % BOT_COLORS.length]);
+    state.bots.push(b);   // avant placeBot : les bots déjà placés comptent dans la zone libre
+    placeBot(b);
+  }
+}
+
+function dangerSnakes(self) {
+  const list = [];
+  const p = state.player;
+  if (p && state.running && !isShielded(p)) list.push(p);
+  for (const o of state.bots) if (o !== self && !o.dead && !isShielded(o)) list.push(o);
+  return list;
+}
+
+function botClearance(b, ang, danger) {
+  const h = b.getHead();
+  let m = 1e9;
+  for (const dist of [45, 90]) {
+    const px = h.x + Math.cos(ang) * dist, py = h.y + Math.sin(ang) * dist;
+    m = Math.min(m, WORLD_HALF - Math.abs(px), WORLD_HALF - Math.abs(py));
+    for (const s of danger) {
+      for (let i = 0; i < s.trail.length; i += 2) {
+        const t = s.trail[i];
+        const d = Math.hypot(t.x - px, t.y - py) - s.radius;
+        if (d < m) m = d;
+      }
+    }
+  }
+  return m;
+}
+
+function botDecide(b) {
+  const h = b.getHead();
+  let desired = b.wander;
+
+  // Nourriture la plus proche
+  const foods = getPickupsInArea(h.x, h.y, 380);
+  let best = null, bd = Infinity;
+  for (const f of foods) {
+    const d = Math.hypot(f.x - h.x, f.y - h.y) * (f.loot ? 0.6 : 1);   // le butin attire davantage
+    if (d < bd) { bd = d; best = f; }
+  }
+  if (best) desired = Math.atan2(best.y - h.y, best.x - h.x);
+  else { b.wander += (Math.random() - 0.5) * 0.9; desired = b.wander; }
+
+  // Rester loin des bords
+  const lim = WORLD_HALF - 150;
+  if (Math.abs(h.x) > lim || Math.abs(h.y) > lim) desired = Math.atan2(-h.y, -h.x);
+
+  // Évitement : on garde la direction voulue si elle est dégagée, sinon la plus dégagée
+  const danger = dangerSnakes(b);
+  const safe = b.radius * 2 + 22;
+  let chosen = desired;
+  if (botClearance(b, desired, danger) < safe) {
+    let bestScore = -Infinity;
+    for (const off of [0.5, -0.5, 1.0, -1.0, 1.7, -1.7, Math.PI]) {
+      const a = desired + off;
+      const score = Math.min(botClearance(b, a, danger), 80) - Math.abs(off) * 4;
+      if (score > bestScore) { bestScore = score; chosen = a; }
+    }
+    b.wander = chosen;
+  }
+  b.targetAngle = chosen;
+}
+
+function botDie(b) {
+  addLoot(lootPointsFromTrail(b.trail), b.color, 'b' + nextSeq());
+  b.dead = true;
+  b.respawnAt = Date.now() + 1800 + Math.random() * 2200;
+}
+
+function updateBots(dt) {
+  const now = Date.now();
+  const p = state.player;
+  for (const b of state.bots) {
+    if (b.dead) { if (now >= b.respawnAt) placeBot(b); continue; }
+
+    b.think -= dt;
+    if (b.think <= 0) { b.think = 0.12 + Math.random() * 0.15; botDecide(b); }
+    b.step(dt);
+
+    // Limites du monde (même règle que le joueur)
+    const h = b.getHead();
+    let sx = 0, sy = 0;
+    if (h.x >  WORLD_HALF) sx =  SAFE_HALF - h.x; else if (h.x < -WORLD_HALF) sx = -SAFE_HALF - h.x;
+    if (h.y >  WORLD_HALF) sy =  SAFE_HALF - h.y; else if (h.y < -WORLD_HALF) sy = -SAFE_HALF - h.y;
+    if (sx || sy) for (const t of b.trail) { t.x += sx; t.y += sy; }
+
+    // Nourriture
+    for (const f of getPickupsInArea(h.x, h.y, 30)) {
+      if (Math.hypot(f.x - h.x, f.y - h.y) < b.radius + 7) {
+        state.eatenFoods.set(f.id, now);
+        if (f.loot) state.loot.delete(f.id);
+        b.grow(f.value);
+      }
+    }
+
+    // Collisions : tête du bot contre le corps des autres serpents
+    if (isShielded(b)) continue;
+    if (p && state.running && !isShielded(p)) {
+      for (let i = 2; i < p.trail.length; i += 2) {
+        const t = p.trail[i];
+        if (Math.hypot(t.x - h.x, t.y - h.y) < b.radius + p.radius * 0.8) {
+          botDie(b);
+          p.score += 50;              // prime pour avoir piégé un bot
+          break;
+        }
+      }
+      if (b.dead) continue;
+    }
+    for (const o of state.bots) {
+      if (o === b || o.dead || isShielded(o)) continue;
+      let hit = false;
+      for (let i = 2; i < o.trail.length; i += 2) {
+        const t = o.trail[i];
+        if (Math.hypot(t.x - h.x, t.y - h.y) < b.radius + o.radius * 0.8) { hit = true; break; }
+      }
+      if (hit) { botDie(b); break; }
+    }
+  }
 }
 
 function showToast(text) {
@@ -1518,8 +2194,18 @@ hintEl.textContent = IS_MOBILE
   ? 'Touche l\'écran pour diriger le serpent'
   : 'Souris pour diriger · Flèches aussi disponibles';
 
-playBtn.addEventListener('click', startGame);
-nameIn.addEventListener('keydown', e => { if (e.key === 'Enter') startGame(); });
+soloBtn.addEventListener('click', () => startGame('solo'));
+multiBtn.addEventListener('click', () => { if (networkReady()) showPanel('lobby'); });
+backBtn.addEventListener('click', () => showPanel('main'));
+replayBtn.addEventListener('click', () => {
+  if (state.lastMode === 'solo') startGame('solo');
+  else if (state.lastMode === 'multi' && state.lastRoom) enterRoom(state.lastRoom);
+});
+createBtn.addEventListener('click', createRoom);
+joinBtn.addEventListener('click', joinByCode);
+nameIn.addEventListener('keydown', e => { if (e.key === 'Enter') startGame('solo'); });
+roomNameIn.addEventListener('keydown', e => { if (e.key === 'Enter') createRoom(); });
+roomCodeIn.addEventListener('keydown', e => { if (e.key === 'Enter') joinByCode(); });
 nameIn.addEventListener('focus', () => { setTimeout(() => window.scrollTo(0, 0), 100); });
 
 cl.connect(SERVER_URL);
@@ -1538,11 +2224,20 @@ setInterval(() => { if (!document.hidden) ensureConnection(); }, 5000); // filet
 setInterval(() => {
   const cutoff = Date.now() - 60000;
   for (const [id, ts] of state.eatenFoods) if (ts < cutoff) state.eatenFoods.delete(id);
+  const lootCut = Date.now() - LOOT_TTL;
+  for (const [id, l] of state.loot) if (l.born < lootCut) state.loot.delete(id);
   if (foodCache.size > 2000) {
     const keys = Array.from(foodCache.keys());
     for (let i = 0; i < 500; i++) foodCache.delete(keys[i]);
   }
 }, 10000);
+
+setInterval(announcePresence, 3000);   // présence dans le lobby (liste des rooms + joueurs en ligne)
+setInterval(renderLobby, 2000);        // purge des présences expirées
+updateMenuState();
+
+// Les joueurs signalés ne sont plus ignorés indéfiniment (30 s) : évite les "joueurs disparus à vie"
+setInterval(() => { if (antiCheat.expireFlags(Date.now())) updateAntiCheatBadge(); }, 2000);
 
 let lastTouchEnd = 0;
 document.addEventListener('touchend', e => {
